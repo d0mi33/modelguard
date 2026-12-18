@@ -1,0 +1,64 @@
+"""Create an example phishing classifier model and test data for ModelGuard demos.
+
+Generates:
+    examples/example_model.pt   — a small PyTorch MLP trained on synthetic phishing features
+    examples/example_data.npz   — train/test split with X_train, y_train, X_test, y_test
+"""
+import numpy as np
+import torch
+import torch.nn as nn
+
+rng = np.random.RandomState(42)
+
+N_FEATURES = 10
+N_TRAIN = 2000
+N_TEST = 500
+
+# Synthetic phishing dataset: 10 features (URL length, has_ip, num_dots, etc.)
+def make_data(n, rng):
+    X = rng.randn(n, N_FEATURES).astype(np.float32)
+    # Phishing decision boundary: weighted sum with noise
+    weights = np.array([0.5, 1.2, -0.3, 0.8, -0.5, 0.2, 0.9, -0.4, 0.6, -0.1])
+    scores = X @ weights + rng.randn(n) * 0.5
+    y = (scores > 0).astype(np.int64)
+    return X, y
+
+X_train, y_train = make_data(N_TRAIN, rng)
+X_test, y_test = make_data(N_TEST, rng)
+
+# Build and train a small MLP
+model = nn.Sequential(
+    nn.Linear(N_FEATURES, 64),
+    nn.ReLU(),
+    nn.Linear(64, 64),
+    nn.ReLU(),
+    nn.Linear(64, 2),
+)
+
+optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+loss_fn = nn.CrossEntropyLoss()
+
+X_t = torch.tensor(X_train)
+y_t = torch.tensor(y_train)
+
+for epoch in range(50):
+    optimizer.zero_grad()
+    logits = model(X_t)
+    loss = loss_fn(logits, y_t)
+    loss.backward()
+    optimizer.step()
+
+# Evaluate
+model.eval()
+with torch.no_grad():
+    train_acc = (model(X_t).argmax(1) == y_t).float().mean().item()
+    test_acc = (model(torch.tensor(X_test)).argmax(1) == torch.tensor(y_test)).float().mean().item()
+
+print(f"Train accuracy: {train_acc:.3f}")
+print(f"Test accuracy:  {test_acc:.3f}")
+
+# Save
+torch.save(model.state_dict(), "examples/example_model.pt")
+np.savez("examples/example_data.npz", X_train=X_train, y_train=y_train, X_test=X_test, y_test=y_test)
+
+print("Saved examples/example_model.pt and examples/example_data.npz")
