@@ -1,0 +1,23 @@
+# terraform.tfvars.example — Copy to terraform.tfvars and edit for your environment.
+# Do NOT commit terraform.tfvars (it may contain sensitive values).
+
+region             = "us-east-1"
+cluster_name       = "modelguard"
+cluster_version    = "1.31"
+node_instance_type = "t3.medium"
+node_count         = 2
+environment        = "dev"
+
+ecr_repo_names = [
+  "modelguard-api",
+  "modelguard-scanner",
+  "modelguard-tester",
+  "modelguard-webhook",
+]
+
+tags = {
+  Project     = "modelguard"
+  ManagedBy   = "terraform"
+  Environment = "dev"
+  Owner       = "your-team"
+}
