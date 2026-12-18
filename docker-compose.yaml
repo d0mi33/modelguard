@@ -1,0 +1,78 @@
+# ModelGuard — local development stack
+#
+# Usage:
+#   docker compose up -d          Start the API server
+#   docker compose run --rm scanner /data/models/my_model.pkl
+#   docker compose run --rm tester /data/models/my_model.pt /data/models/test_data.csv
+#
+# Scanner and tester are one-off commands, not long-running services.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: modelguard-api
+    ports:
+      - "8000:8000"
+    environment:
+      MODELGUARD_STORAGE: /data/models
+      LOG_LEVEL: info
+    volumes:
+      - modelguard-data:/data/models
+      - ./data:/data/local          # mount host data dir for easy file access
+    networks:
+      - modelguard
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # One-off scan command. Run with:
+  #   docker compose run --rm scanner <model_path>
+  scanner:
+    build:
+      context: .
+      dockerfile: scanner/Dockerfile
+    environment:
+      MODELGUARD_STORAGE: /data/models
+      MODELGUARD_API: http://api:8000
+    volumes:
+      - modelguard-data:/data/models
+    networks:
+      - modelguard
+    profiles:
+      - tools                       # not started by default on `docker compose up`
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # One-off adversarial test command. Run with:
+  #   docker compose run --rm tester <model_path> <data_path>
+  tester:
+    build:
+      context: .
+      dockerfile: tester/Dockerfile
+    environment:
+      MODELGUARD_STORAGE: /data/models
+      MODELGUARD_API: http://api:8000
+    volumes:
+      - modelguard-data:/data/models
+    networks:
+      - modelguard
+    profiles:
+      - tools
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  modelguard-data:
+    driver: local
+
+networks:
+  modelguard:
+    driver: bridge

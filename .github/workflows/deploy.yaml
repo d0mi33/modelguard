@@ -1,0 +1,85 @@
+name: Deploy to EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      image_tag:
+        description: Image tag to deploy (commit SHA or "latest")
+        required: true
+        type: string
+        default: latest
+
+permissions:
+  id-token: write               # OIDC for AWS auth
+  contents: read
+
+env:
+  REGISTRY: ${{ vars.ECR_REGISTRY }}
+  HELM_RELEASE: modelguard
+  HELM_CHART: ./helm/modelguard
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false     # never cancel a running deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig \
+            --name "${{ vars.EKS_CLUSTER_NAME }}" \
+            --region "${{ vars.AWS_REGION }}"
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Helm upgrade
+        run: |
+          helm upgrade --install "$HELM_RELEASE" "$HELM_CHART" \
+            --namespace modelguard-${{ inputs.environment }} \
+            --create-namespace \
+            --set global.image.registry="${REGISTRY}" \
+            --set global.image.tag="${{ inputs.image_tag }}" \
+            --set global.environment="${{ inputs.environment }}" \
+            --values "$HELM_CHART/values-${{ inputs.environment }}.yaml" \
+            --wait \
+            --timeout 10m
+
+      - name: Verify rollout
+        run: |
+          kubectl rollout status deployment/modelguard-api \
+            -n "modelguard-${{ inputs.environment }}" \
+            --timeout=300s
+
+      - name: Smoke test
+        run: |
+          API_URL=$(kubectl get svc modelguard-api \
+            -n "modelguard-${{ inputs.environment }}" \
+            -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          if [ -n "$API_URL" ]; then
+            echo "Checking health at $API_URL ..."
+            curl -sf "http://$API_URL:8000/health" | jq .
+          else
+            echo "No external LB found; skipping smoke test (ClusterIP service)"
+          fi
