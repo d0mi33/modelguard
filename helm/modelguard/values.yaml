@@ -1,0 +1,129 @@
+# -- Global settings
+global:
+  # -- Namespace for all ModelGuard resources
+  namespace: modelguard
+  # -- Container image registry prefix (e.g. "ghcr.io/d0mi33")
+  imageRegistry: ""
+  # -- Image pull secrets
+  imagePullSecrets: []
+
+# -- API server (FastAPI)
+api:
+  image:
+    repository: modelguard-api
+    tag: ""  # defaults to appVersion
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  service:
+    type: ClusterIP
+    port: 8000
+  # -- Additional environment variables
+  extraEnv: []
+  # -- Node selector
+  nodeSelector: {}
+  # -- Tolerations
+  tolerations: []
+  # -- Affinity rules
+  affinity: {}
+
+# -- Scanner (runs as K8s Jobs)
+scanner:
+  image:
+    repository: modelguard-scanner
+    tag: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  # -- Job active deadline (seconds)
+  activeDeadlineSeconds: 600
+  # -- Job backoff limit
+  backoffLimit: 2
+  # -- Job TTL after finished (seconds)
+  ttlSecondsAfterFinished: 3600
+  nodeSelector: {}
+  tolerations: []
+
+# -- Tester (runs as K8s Jobs)
+tester:
+  image:
+    repository: modelguard-tester
+    tag: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+  activeDeadlineSeconds: 1200
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  nodeSelector: {}
+  tolerations: []
+
+# -- Webhook (admission controller, Go binary with TLS)
+webhook:
+  image:
+    repository: modelguard-webhook
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+  service:
+    type: ClusterIP
+    port: 443
+    targetPort: 8443
+  # -- Name of the TLS secret for the webhook server
+  tlsSecretName: modelguard-webhook-tls
+  # -- Failure policy: Ignore (fail-open) or Fail (fail-closed)
+  failurePolicy: Ignore
+  # -- Namespaces to exclude from webhook enforcement
+  namespaceSelector:
+    matchExpressions:
+      - key: modelguard.io/skip
+        operator: DoesNotExist
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Persistent storage shared by API, scanner, and tester
+storage:
+  pvc:
+    # -- Size of the shared PVC
+    size: 10Gi
+    # -- Storage class (empty string uses the default)
+    storageClass: ""
+    # -- Access modes
+    accessModes:
+      - ReadWriteMany
+
+# -- Network policies
+networkPolicy:
+  # -- Enable network policies
+  enabled: true
+
+# -- Pod security standard: restricted, baseline, or privileged
+podSecurityStandard: restricted
+
+# -- Service account annotations (e.g. for IAM roles)
+serviceAccount:
+  annotations: {}

@@ -1,0 +1,129 @@
+{{- if .Values.networkPolicy.enabled }}
+# --- API NetworkPolicy ---
+# Allow ingress from webhook and from pods with label "modelguard.io/client: true"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "modelguard.fullname" . }}-api
+  namespace: {{ include "modelguard.namespace" . }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "modelguard.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    # Allow from webhook pods
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "modelguard.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: webhook
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow from scanner/tester jobs
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: jobs
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow from external clients that opt in
+    - from:
+        - podSelector:
+            matchLabels:
+              modelguard.io/client: "true"
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+# --- Scanner/Tester Jobs NetworkPolicy ---
+# Allow egress only to the API service (no internet for scanner jobs)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "modelguard.fullname" . }}-jobs
+  namespace: {{ include "modelguard.namespace" . }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+    app.kubernetes.io/component: jobs
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: jobs
+  policyTypes:
+    - Egress
+  egress:
+    # Allow egress to the API pods on port 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "modelguard.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow DNS resolution (kube-dns)
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# --- Webhook NetworkPolicy ---
+# Allow ingress from kube-apiserver on port 8443
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "modelguard.fullname" . }}-webhook
+  namespace: {{ include "modelguard.namespace" . }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "modelguard.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: webhook
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # kube-apiserver calls the webhook; it may come from any IP, so allow
+    # all sources on the webhook port. The TLS handshake authenticates the caller.
+    - ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    # Webhook needs to call the API to trigger scans
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "modelguard.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}
