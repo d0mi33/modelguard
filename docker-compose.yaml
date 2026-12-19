@@ -1,4 +1,4 @@
-# ModelGuard — local development stack
+# ModelGuard - local development stack
 #
 # Usage:
 #   docker compose up -d          Start the API server

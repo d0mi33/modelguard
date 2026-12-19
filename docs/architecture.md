@@ -2,15 +2,15 @@
 
 ## components
 
-**API** (`api/`) — FastAPI. Handles file uploads, creates K8s Jobs for scanning and testing, polls for results, generates the report. Stores scans in memory (swap for Redis/Postgres in production).
+**API** (`api/`) - FastAPI. Handles file uploads, creates K8s Jobs for scanning and testing, polls for results, generates the report. Stores scans in memory (swap for Redis/Postgres in production).
 
-**Scanner** (`scanner/`) — Runs as a K8s Job. Calls picklescan, ModelScan, Fickling, and ModelAudit on the uploaded model file. Writes results to a shared PVC as `scan.json`.
+**Scanner** (`scanner/`) - Runs as a K8s Job. Calls picklescan, ModelScan, Fickling, and ModelAudit on the uploaded model file. Writes results to a shared PVC as `scan.json`.
 
-**Tester** (`tester/`) — Runs as a K8s Job. Loads the model and test data, runs PGD evasion, black-box attacks, and membership inference. Writes `test.json`.
+**Tester** (`tester/`) - Runs as a K8s Job. Loads the model and test data, runs PGD evasion, black-box attacks, and membership inference. Writes `test.json`.
 
-**Webhook** (`webhook/`) — Go binary. ValidatingAdmissionWebhook that intercepts pod CREATE requests, checks for `modelguard.io/scan-id` annotation, queries the API, and blocks the pod if the scan failed. Fail-open if the API is unreachable.
+**Webhook** (`webhook/`) - Go binary. ValidatingAdmissionWebhook that intercepts pod CREATE requests, checks for `modelguard.io/scan-id` annotation, queries the API, and blocks the pod if the scan failed. Fail-open if the API is unreachable.
 
-**Report generator** (`api/report.py`) — Builds a markdown report from scan + test results. Maps findings to MITRE ATLAS technique IDs (AML.T0011, AML.T0015, AML.T0040, AML.T0137, etc).
+**Report generator** (`api/report.py`) - Builds a markdown report from scan + test results. Maps findings to MITRE ATLAS technique IDs (AML.T0011, AML.T0015, AML.T0040, AML.T0137, etc).
 
 ## data flow
 
@@ -26,7 +26,7 @@
 The uploaded model is untrusted. Scanner and tester pods are sandboxed:
 - NetworkPolicy: no egress except DNS and the API service
 - PodSecurity: non-root, seccomp RuntimeDefault, drop ALL capabilities
-- RBAC: separate service accounts — API can create Jobs, scanner/tester get minimal read-only
+- RBAC: separate service accounts - API can create Jobs, scanner/tester get minimal read-only
 
 The webhook validates scan IDs as hex before using them in API calls to prevent path injection.
 

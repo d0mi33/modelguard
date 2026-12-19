@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# s3.tf — S3 bucket for ML model storage
+# s3.tf - S3 bucket for ML model storage
 # -----------------------------------------------------------------------------
 # In production the API and scanner pods read models from S3 instead of a
 # PersistentVolumeClaim.  Versioning is on so a bad model push can be rolled

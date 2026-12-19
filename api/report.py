@@ -135,7 +135,7 @@ def generate_report(scan_id: str, model_name: str, file_scan: dict | None,
     # Build the summary
     if not findings:
         verdict = "PASS"
-        lines.append("**Verdict: PASS** — no critical or high findings.")
+        lines.append("**Verdict: PASS** - no critical or high findings.")
     else:
         severities = [f["severity"] for f in findings]
         if "Critical" in severities:
@@ -144,7 +144,7 @@ def generate_report(scan_id: str, model_name: str, file_scan: dict | None,
             verdict = "FAIL"
         else:
             verdict = "WARN"
-        lines.append(f"**Verdict: {verdict}** — {len(findings)} finding(s).")
+        lines.append(f"**Verdict: {verdict}** - {len(findings)} finding(s).")
 
     lines.append("")
     lines.append(f"| # | Finding | MITRE ATLAS | Severity |")
@@ -158,7 +158,7 @@ def generate_report(scan_id: str, model_name: str, file_scan: dict | None,
     for i, f in enumerate(findings, 1):
         lines.append(f"### Finding {i}: {f['finding']}")
         lines.append(f"")
-        lines.append(f"**MITRE ATLAS:** {f['atlas_id']} — {f['atlas_technique']}  ")
+        lines.append(f"**MITRE ATLAS:** {f['atlas_id']} - {f['atlas_technique']}  ")
         lines.append(f"**Severity:** {f['severity']}  ")
         lines.append(f"")
         lines.append(f"{f['detail']}")

@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# vpc.tf — VPC, subnets, gateways, and route tables for EKS
+# vpc.tf - VPC, subnets, gateways, and route tables for EKS
 # -----------------------------------------------------------------------------
 # Two AZs keep the cluster HA without over-provisioning NAT gateways.
 # A single NAT gateway (in the first public subnet) keeps costs low for

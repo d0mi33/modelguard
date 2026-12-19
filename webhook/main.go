@@ -182,7 +182,7 @@ func (wh *webhookHandler) evaluate(req *AdmissionRequest) *AdmissionResponse {
 		log.Printf("ALLOW uid=%s reason=scan-pass scan_id=%s pod=%s/%s", req.UID, scanID, pod.Metadata.Namespace, pod.Metadata.Name)
 		return resp
 	case "FAIL":
-		reason := fmt.Sprintf("modelguard: scan %s FAILED — %s", scanID, msg)
+		reason := fmt.Sprintf("modelguard: scan %s FAILED - %s", scanID, msg)
 		log.Printf("DENY uid=%s reason=scan-fail scan_id=%s pod=%s/%s message=%s", req.UID, scanID, pod.Metadata.Namespace, pod.Metadata.Name, msg)
 		resp.Allowed = false
 		resp.Status = &StatusResult{

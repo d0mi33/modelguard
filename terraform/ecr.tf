@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# ecr.tf — ECR repositories for ModelGuard container images
+# ecr.tf - ECR repositories for ModelGuard container images
 # -----------------------------------------------------------------------------
 # Each microservice gets its own repo with scan-on-push and a lifecycle
 # policy that keeps only the 10 most recent images to control storage costs.

@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# outputs.tf — Values needed by CI/CD and Helm deploys
+# outputs.tf - Values needed by CI/CD and Helm deploys
 # -----------------------------------------------------------------------------
 
 output "cluster_endpoint" {

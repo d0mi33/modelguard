@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# variables.tf — Input variables for the ModelGuard EKS deployment
+# variables.tf - Input variables for the ModelGuard EKS deployment
 # -----------------------------------------------------------------------------
 
 variable "region" {

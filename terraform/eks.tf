@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# eks.tf — EKS cluster, managed node group, OIDC provider, and addons
+# eks.tf - EKS cluster, managed node group, OIDC provider, and addons
 # -----------------------------------------------------------------------------
 
 data "aws_caller_identity" "current" {}

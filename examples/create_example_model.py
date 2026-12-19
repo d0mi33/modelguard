@@ -1,8 +1,8 @@
 """Create an example phishing classifier model and test data for ModelGuard demos.
 
 Generates:
-    examples/example_model.pt   — a small PyTorch MLP trained on synthetic phishing features
-    examples/example_data.npz   — train/test split with X_train, y_train, X_test, y_test
+    examples/example_model.pt   - a small PyTorch MLP trained on synthetic phishing features
+    examples/example_data.npz   - train/test split with X_train, y_train, X_test, y_test
 """
 import numpy as np
 import torch

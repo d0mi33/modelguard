@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# versions.tf — Provider and Terraform version constraints
+# versions.tf - Provider and Terraform version constraints
 # -----------------------------------------------------------------------------
 
 terraform {

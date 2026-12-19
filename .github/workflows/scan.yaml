@@ -1,6 +1,6 @@
 name: Model Scan
 
-# Reusable workflow — call from other repos to gate model deployments.
+# Reusable workflow - call from other repos to gate model deployments.
 #
 # Example caller:
 #   jobs:

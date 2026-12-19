@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# iam.tf — IAM roles for EKS cluster, nodes, and IRSA workloads
+# iam.tf - IAM roles for EKS cluster, nodes, and IRSA workloads
 # -----------------------------------------------------------------------------
 
 locals {
