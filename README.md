@@ -1,26 +1,28 @@
 # modelguard
 
-Scan ML models for supply-chain backdoors and adversarial weaknesses before deploying them to Kubernetes.
+Kubernetes-native security pipeline for ML models. Scans for supply-chain backdoors and adversarial vulnerabilities before anything gets deployed.
 
-Pickle files can run arbitrary code on load. Models from public hubs can be backdoored. Once a model is in production, adversarial inputs can flip its decisions. This tool catches those problems in a CI-like gate.
+## Why
+
+Pickle files execute arbitrary code on load. Models from public hubs can ship with backdoors baked in. And once a model is live, adversarial inputs can flip its predictions. Nobody's scanning for this stuff the way we scan code in CI. This does that.
 
 ## How it works
 
-Upload a model file to the API. It kicks off two K8s Jobs in parallel:
+You upload a model to the API. It spins up two K8s Jobs:
 
-1. **File scan** — runs picklescan, ModelScan, Fickling, and ModelAudit to check for hidden code execution in pickle/safetensors/ONNX files
-2. **Adversarial test** — PGD evasion, black-box query attacks, and membership inference against the model
+1. **File scan** - runs picklescan, ModelScan, Fickling, and ModelAudit looking for hidden code exec in pickle/safetensors/ONNX files
+2. **Adversarial test** - PGD evasion, black-box query attacks, membership inference
 
-Results are collected into a report that maps each finding to a [MITRE ATLAS](https://atlas.mitre.org/) technique ID, and the model gets a PASS or FAIL verdict.
+Everything gets rolled into a report with [MITRE ATLAS](https://atlas.mitre.org/) technique IDs. Model gets a PASS or FAIL.
 
-A Go-based `ValidatingAdmissionWebhook` can then block pod deployments that reference a failed or unscanned model (opt-in via annotation).
+There's also a Go admission webhook that blocks pod deployments referencing a failed or unscanned model (opt-in via annotation).
 
 ```
-model upload ──> API ──> scanner job ──> report (PASS/FAIL)
-                  |          |                    |
-                  └──> tester job ──┘              |
-                                                   v
-pod create ──> admission webhook ──> allow / deny
+model upload --> API --> scanner job --> report (PASS/FAIL)
+                 |          |
+                 +--> tester job --+
+                                   v
+pod create --> admission webhook --> allow / deny
 ```
 
 ## Quickstart
@@ -37,7 +39,7 @@ curl -X POST http://localhost:8000/scan \
   -F 'config={"run_file_scan": true, "run_adversarial": true}'
 ```
 
-Or just `make demo` to do all of the above in one shot.
+Or just `make demo`.
 
 ### On Kubernetes
 
@@ -45,16 +47,16 @@ Or just `make demo` to do all of the above in one shot.
 helm install modelguard helm/modelguard -n modelguard --create-namespace
 ```
 
-The webhook watches for pods with `modelguard.io/scan-id` annotations and checks the scan verdict before allowing them.
+Webhook watches for pods with `modelguard.io/scan-id` annotations and checks the verdict before letting them through.
 
 ### Infrastructure
 
-Terraform configs for a full EKS setup are in `terraform/` — VPC, cluster, ECR repos, S3 model storage, and IRSA roles. Copy `terraform.tfvars.example` and fill in your values.
+Terraform for a full EKS setup is in `terraform/`. VPC, cluster, ECR repos, S3 model storage, IRSA roles. Copy `terraform.tfvars.example` and fill in your values.
 
-## Project layout
+## Layout
 
 ```
-api/           FastAPI service — upload, orchestrate, report
+api/           FastAPI service (upload, orchestrate, report)
 scanner/       file scanner (picklescan, ModelScan, Fickling, ModelAudit)
 tester/        adversarial testing (PGD, black-box, membership inference)
 webhook/       Go admission webhook
@@ -64,15 +66,15 @@ terraform/     AWS EKS infra
 tests/         pytest suite
 ```
 
-## Security notes
+## Security
 
-- Scanner and tester jobs run in isolated pods with no egress, non-root, seccomp, dropped capabilities
-- The webhook is fail-open (if the API is unreachable, pods are allowed with a warning)
-- Scan IDs are validated as hex before being used in API calls (prevents SSRF via annotation injection)
-- Uploaded filenames are sanitized to prevent path traversal
-- RBAC is scoped per component — the API can create Jobs, scanner pods get read-only access
+- Scanner and tester pods are isolated: no egress, non-root, seccomp, all caps dropped
+- Webhook is fail-open. If the API is down, pods go through with a warning
+- Scan IDs validated as hex before hitting the API (prevents SSRF through annotation injection)
+- Uploaded filenames sanitized against path traversal
+- RBAC scoped per component. API can create Jobs, scanner pods get read-only
 
-## Running tests
+## Tests
 
 ```bash
 make test      # pytest + go test
