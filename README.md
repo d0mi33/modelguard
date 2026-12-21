@@ -2,6 +2,8 @@
 
 Kubernetes-native security pipeline for ML models. Scans for supply-chain backdoors and adversarial vulnerabilities before anything gets deployed.
 
+![demo](docs/demo.gif)
+
 ## Why
 
 Pickle files execute arbitrary code on load. Models from public hubs can ship with backdoors baked in. And once a model is live, adversarial inputs can flip its predictions. Nobody's scanning for this stuff the way we scan code in CI. This does that.
