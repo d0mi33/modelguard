@@ -153,6 +153,7 @@ resource "aws_eks_node_group" "default" {
   node_group_name = "${var.cluster_name}-default"
   node_role_arn   = aws_iam_role.eks_nodes.arn
   subnet_ids      = aws_subnet.private[*].id
+  ami_type        = "AL2023_x86_64_STANDARD"
   instance_types  = [var.node_instance_type]
 
   scaling_config {
@@ -228,14 +229,3 @@ resource "aws_eks_addon" "kube_proxy" {
   depends_on = [aws_eks_node_group.default]
 }
 
-resource "aws_eks_addon" "ebs_csi_driver" {
-  cluster_name                = aws_eks_cluster.this.name
-  addon_name                  = "aws-ebs-csi-driver"
-  resolve_conflicts_on_update = "OVERWRITE"
-
-  # The EBS CSI driver needs an IAM role; using the node role for simplicity.
-  # For production, create a dedicated IRSA role.
-  service_account_role_arn = aws_iam_role.eks_nodes.arn
-
-  depends_on = [aws_eks_node_group.default]
-}
