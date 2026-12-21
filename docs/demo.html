@@ -3,274 +3,278 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>modelguard demo</title>
+<title>modelguard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,520;0,9..144,560;1,9..144,480&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{background:#1a1b26;color:#a9b1d6;font-family:'SF Mono','Fira Code','Cascadia Code',monospace;font-size:14px;line-height:1.6;padding:0}
-.wrap{max-width:800px;margin:0 auto;padding:20px}
-.header{text-align:center;padding:40px 0 30px}
-.header h1{font-size:20px;color:#c0caf5;font-weight:500;margin:0 0 6px}
-.header p{font-size:13px;color:#565f89}
-.terminal{background:#13141e;border:1px solid #292e42;border-radius:12px;overflow:hidden;margin:0 0 20px}
-.terminal-bar{background:#1a1b26;padding:8px 16px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #292e42}
-.dot{width:12px;height:12px;border-radius:50%}
-.dot-r{background:#f7768e}.dot-y{background:#e0af68}.dot-g{background:#9ece6a}
-.terminal-title{flex:1;text-align:center;font-size:12px;color:#565f89}
-.terminal-body{padding:16px 20px;min-height:300px;max-height:500px;overflow-y:auto}
-.line{margin:0 0 2px;white-space:pre-wrap;word-break:break-all}
-.prompt{color:#7aa2f7}.prompt::before{content:'$ ';color:#565f89}
-.output{color:#a9b1d6}
-.comment{color:#565f89;font-style:italic}
-.success{color:#9ece6a}
-.warn{color:#e0af68}
-.err{color:#f7768e}
-.key{color:#7aa2f7}
-.str{color:#9ece6a}
-.num{color:#ff9e64}
-.bool{color:#f7768e}
-.cursor{display:inline-block;width:8px;height:16px;background:#c0caf5;animation:blink 1s step-end infinite;vertical-align:text-bottom}
-@keyframes blink{50%{opacity:0}}
-.controls{text-align:center;padding:20px 0}
-.btn{background:transparent;border:1px solid #292e42;color:#7aa2f7;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;margin:0 4px;transition:all .15s}
-.btn:hover{background:#292e42;border-color:#7aa2f7}
-.btn:disabled{opacity:.4;cursor:default}
-.btn-primary{background:#7aa2f7;color:#1a1b26;border-color:#7aa2f7}
-.btn-primary:hover{background:#89b4fa}
-.progress{display:flex;justify-content:center;gap:6px;margin:12px 0 0}
-.pip{width:8px;height:8px;border-radius:50%;background:#292e42;transition:background .2s}
-.pip.active{background:#7aa2f7}
-.pip.done{background:#9ece6a}
-.step-label{text-align:center;font-size:12px;color:#565f89;margin:8px 0 0}
-.info{background:#13141e;border:1px solid #292e42;border-radius:12px;padding:20px;margin:0 0 20px}
-.info h3{font-size:14px;color:#c0caf5;font-weight:500;margin:0 0 8px}
-.info p{font-size:13px;color:#565f89;line-height:1.5}
-.info a{color:#7aa2f7;text-decoration:none}
-.info a:hover{text-decoration:underline}
-.threats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}
-.threat{background:#13141e;border:1px solid #292e42;border-radius:8px;padding:14px}
-.threat h4{font-size:13px;color:#f7768e;margin:0 0 4px}
-.threat p{font-size:12px;color:#565f89;line-height:1.4}
-.threat code{font-size:11px;color:#565f89;background:#1a1b26;padding:1px 4px;border-radius:3px}
+:root {
+  --paper: #151513; --panel: #1b1b18; --card: #21211d;
+  --ink: #d6d2c4; --soft: #b5b1a2; --dim: #85816f;
+  --accent: #ff5238; --ok: #a4c489; --warn: #e0af68;
+  --line: #2b2b25; --line2: #3e3e35;
+  --key: #82b1d9; --str: #a4c489; --num: #e0af68; --bool: #ff5238;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--paper); color: var(--ink); }
+body {
+  font-family: 'IBM Plex Mono', monospace; font-size: 14px; line-height: 1.6;
+  max-width: 760px; margin: 0 auto; padding: 64px 32px 80px;
+  background-image:
+    linear-gradient(rgba(214,210,196,.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(214,210,196,.025) 1px, transparent 1px);
+  background-size: 40px 40px; background-position: -1px -1px;
+}
+
+/* header */
+.head { margin-bottom: 48px; }
+.head .meta { display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
+  padding-bottom: 16px; border-bottom: 1px solid var(--line2); }
+.head .meta b { color: var(--accent); font-weight: 600; }
+.head h1 { font-family: 'Fraunces', serif; font-weight: 560; font-size: 36px;
+  line-height: 1.15; letter-spacing: -.01em; margin-top: 32px; }
+.head h1 i { font-weight: 480; color: var(--accent); font-style: italic; }
+.head .sub { font-size: 15px; color: var(--soft); margin-top: 8px; line-height: 1.5; }
+
+/* walkthrough */
+.walk { margin-top: 48px; }
+.kicker { font-size: 13px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--dim); margin-bottom: 12px; }
+
+/* output block */
+.block { background: var(--panel); border: 1px solid var(--line2); margin: 16px 0 0;
+  padding: 20px 24px; overflow-x: auto; }
+.block .cmd { color: var(--soft); margin-bottom: 8px; }
+.block .cmd::before { content: '$ '; color: var(--dim); }
+.block .out { white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.55; }
+.block .note { color: var(--dim); font-style: italic; margin-top: 10px; font-size: 13px; }
+.block .note::before { content: '# '; }
+.k { color: var(--key); } .s { color: var(--str); } .n { color: var(--num); } .b { color: var(--bool); }
+
+/* nav */
+.nav { display: flex; align-items: center; gap: 16px; margin-top: 32px; }
+.nav-btn { background: transparent; border: 1px solid var(--line2); color: var(--soft);
+  font-family: 'IBM Plex Mono', monospace; font-size: 13px; padding: 8px 20px;
+  cursor: pointer; transition: all .15s; letter-spacing: .02em; }
+.nav-btn:hover { border-color: var(--ink); color: var(--ink); }
+.nav-btn:disabled { opacity: .3; cursor: default; }
+.nav-btn:disabled:hover { border-color: var(--line2); color: var(--soft); }
+.nav-btn.go { border-color: var(--accent); color: var(--accent); }
+.nav-btn.go:hover { background: var(--accent); color: var(--paper); }
+.pips { display: flex; gap: 3px; flex: 1; justify-content: center; }
+.pip { height: 2px; flex: 1; max-width: 48px; background: var(--line2); transition: background .3s; }
+.pip.done { background: var(--ok); } .pip.on { background: var(--accent); }
+.step-id { font-size: 12px; color: var(--dim); letter-spacing: .06em; text-transform: uppercase; min-width: 40px; text-align: right; }
+
+/* rule */
+.rule { height: 1px; background: var(--line2); margin: 48px 0; }
+
+/* threat grid */
+.threats-head { font-family: 'Fraunces', serif; font-weight: 520; font-size: 22px; margin-bottom: 20px; }
+.threats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line2);
+  border: 1px solid var(--line2); }
+.threat { background: var(--panel); padding: 18px 20px; }
+.threat h4 { font-size: 13px; font-weight: 600; color: var(--accent); letter-spacing: .04em;
+  text-transform: uppercase; margin-bottom: 6px; }
+.threat p { font-size: 13px; color: var(--soft); line-height: 1.45; }
+.threat .atlas { font-size: 11px; color: var(--dim); margin-top: 6px; letter-spacing: .06em; }
+
+/* quickstart */
+.qs { margin-top: 48px; }
+.qs h3 { font-family: 'Fraunces', serif; font-weight: 520; font-size: 22px; margin-bottom: 16px; }
+.qs-row { display: grid; grid-template-columns: 20px 1fr; gap: 0 14px;
+  padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.qs-row .n { color: var(--dim); }
+.qs-row code { color: var(--ink); }
+
+/* footer */
+.foot { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line2);
+  display: flex; justify-content: space-between; font-size: 13px; color: var(--dim); }
+.foot a { color: var(--ink); text-decoration: none; font-weight: 500; }
+.foot a:hover { color: var(--accent); }
+
+@media (max-width: 600px) {
+  body { padding: 32px 16px 48px; }
+  .head h1 { font-size: 26px; }
+  .threats { grid-template-columns: 1fr; }
+}
 </style>
 </head>
 <body>
-<div class="wrap">
 
-<div class="header">
-<h1>modelguard</h1>
-<p>kubernetes-native ML model security pipeline</p>
-</div>
+<header class="head">
+  <div class="meta"><span><b>modelguard</b></span><span>live walkthrough</span></div>
+  <h1>Scan lifecycle on <i>a real cluster</i></h1>
+  <p class="sub">Upload a model, watch the k8s jobs run, check the verdict. Six steps from a live EKS deployment.</p>
+</header>
 
-<div class="terminal">
-<div class="terminal-bar">
-  <div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div>
-  <span class="terminal-title" id="term-title">modelguard demo</span>
-</div>
-<div class="terminal-body" id="term"></div>
-</div>
+<section class="walk">
+  <div class="kicker" id="kicker">01 / cluster health</div>
+  <div class="block" id="block"></div>
+  <nav class="nav">
+    <button class="nav-btn" id="prev" onclick="go(-1)" disabled>prev</button>
+    <div class="pips" id="pips"></div>
+    <span class="step-id" id="stepid"></span>
+    <button class="nav-btn go" id="next" onclick="go(1)">start</button>
+  </nav>
+</section>
 
-<div class="controls">
-<button class="btn" id="prev-btn" onclick="prev()" disabled>&larr; prev</button>
-<button class="btn btn-primary" id="next-btn" onclick="next()">start demo &rarr;</button>
-</div>
-<div class="progress" id="pips"></div>
-<div class="step-label" id="step-label"></div>
+<div class="rule"></div>
 
-<div class="threats">
-<div class="threat">
-  <h4>pickle exploits</h4>
-  <p>Malicious __reduce__ payloads that run code on torch.load()</p>
-  <p><code>ATLAS ML0032</code></p>
-</div>
-<div class="threat">
-  <h4>evasion attacks</h4>
-  <p>Adversarial perturbations that cause misclassification</p>
-  <p><code>ATLAS ML0036</code></p>
-</div>
-<div class="threat">
-  <h4>data leakage</h4>
-  <p>Membership inference extracts training data from outputs</p>
-  <p><code>ATLAS ML0040</code></p>
-</div>
-<div class="threat">
-  <h4>embedded code</h4>
-  <p>Hidden scripts or eval() inside model serialization formats</p>
-  <p><code>ATLAS ML0032</code></p>
-</div>
-</div>
+<section>
+  <h3 class="threats-head">What it catches</h3>
+  <div class="threats">
+    <div class="threat">
+      <h4>pickle exploits</h4>
+      <p>Malicious __reduce__ payloads that run code on torch.load()</p>
+      <div class="atlas">ATLAS ML0032</div>
+    </div>
+    <div class="threat">
+      <h4>evasion attacks</h4>
+      <p>Adversarial perturbations that cause misclassification</p>
+      <div class="atlas">ATLAS ML0036</div>
+    </div>
+    <div class="threat">
+      <h4>data leakage</h4>
+      <p>Membership inference extracts training data from outputs</p>
+      <div class="atlas">ATLAS ML0040</div>
+    </div>
+    <div class="threat">
+      <h4>embedded code</h4>
+      <p>Hidden scripts or eval() inside model serialization formats</p>
+      <div class="atlas">ATLAS ML0032</div>
+    </div>
+  </div>
+</section>
 
-<div class="info">
-<h3>run it yourself</h3>
-<p>
-1. clone the repo: <span style="color:#a9b1d6">git clone https://github.com/d0mi33/modelguard</span><br>
-2. start locally: <span style="color:#a9b1d6">docker-compose up</span><br>
-3. scan a model: <span style="color:#a9b1d6">curl -X POST localhost:8000/scan -F "model=@model.pt"</span><br>
-4. for production: <span style="color:#a9b1d6">cd terraform && terraform apply</span><br>
-<br>
-<a href="https://github.com/d0mi33/modelguard">github.com/d0mi33/modelguard</a>
-</p>
-</div>
+<div class="rule"></div>
 
-</div>
+<section class="qs">
+  <h3>Run it yourself</h3>
+  <div class="qs-row"><span class="n">1</span><code>git clone https://github.com/d0mi33/modelguard</code></div>
+  <div class="qs-row"><span class="n">2</span><code>docker-compose up</code></div>
+  <div class="qs-row"><span class="n">3</span><code>curl -X POST localhost:8000/scan -F "model=@model.pt"</code></div>
+  <div class="qs-row"><span class="n">4</span><code>cd terraform && terraform apply</code></div>
+</section>
+
+<footer class="foot">
+  <a href="https://github.com/d0mi33/modelguard">github.com/d0mi33/modelguard</a>
+  <span>EKS / picklescan / modelscan / fickling</span>
+</footer>
 
 <script>
 const steps = [
-  {
-    title: '1/6 - check cluster health',
-    lines: [
-      {t:'prompt', text:'kubectl get nodes'},
-      {t:'output', text:'NAME                        STATUS   ROLES    AGE   VERSION'},
-      {t:'output', text:'ip-10-0-3-99.ec2.internal   Ready    <none>   11h   v1.31.14-eks-9adbfea'},
-      {t:'output', text:'ip-10-0-4-97.ec2.internal   Ready    <none>   11h   v1.31.14-eks-9adbfea'},
-      {t:'', text:''},
-      {t:'prompt', text:'kubectl get pods -n modelguard'},
-      {t:'output', text:'NAME                                  READY   STATUS    RESTARTS   AGE'},
-      {t:'output', text:'modelguard-api-7476d45f96-j7ttl       1/1     Running   0          9h'},
-      {t:'output', text:'modelguard-api-7476d45f96-rj8mg       1/1     Running   0          9h'},
-      {t:'output', text:'modelguard-webhook-675f4954b9-5sqn4   1/1     Running   0          9h'},
-      {t:'output', text:'modelguard-webhook-675f4954b9-wvqbz   1/1     Running   0          9h'},
-    ]
-  },
-  {
-    title: '2/6 - health check',
-    lines: [
-      {t:'prompt', text:'curl http://localhost:8000/health | jq .'},
-      {t:'output', text:'{'},
-      {t:'output', text:'  <span class="key">"status"</span>: <span class="str">"ok"</span>,'},
-      {t:'output', text:'  <span class="key">"version"</span>: <span class="str">"0.1.0"</span>,'},
-      {t:'output', text:'  <span class="key">"scans_total"</span>: <span class="num">1</span>,'},
-      {t:'output', text:'  <span class="key">"scans_active"</span>: <span class="num">1</span>'},
-      {t:'output', text:'}'},
-      {t:'', text:''},
-      {t:'comment', text:'# api is up, 1 scan already in progress'},
-    ]
-  },
-  {
-    title: '3/6 - upload a model',
-    lines: [
-      {t:'prompt', text:'curl -X POST http://localhost:8000/scan \\'},
-      {t:'output', text:'  -F "model=@examples/example_model.pt" \\'},
-      {t:'output', text:'  -F \'config={"run_file_scan": true}\' | jq .'},
-      {t:'', text:''},
-      {t:'output', text:'{'},
-      {t:'output', text:'  <span class="key">"scan_id"</span>: <span class="str">"adc503af505d"</span>,'},
-      {t:'output', text:'  <span class="key">"status"</span>: <span class="str">"scanning"</span>,'},
-      {t:'output', text:'  <span class="key">"model_name"</span>: <span class="str">"example_model.pt"</span>,'},
-      {t:'output', text:'  <span class="key">"config"</span>: {'},
-      {t:'output', text:'    <span class="key">"model_format"</span>: <span class="str">"pytorch"</span>,'},
-      {t:'output', text:'    <span class="key">"run_file_scan"</span>: <span class="bool">true</span>,'},
-      {t:'output', text:'    <span class="key">"run_adversarial"</span>: <span class="bool">false</span>'},
-      {t:'output', text:'  }'},
-      {t:'output', text:'}'},
-      {t:'', text:''},
-      {t:'comment', text:'# model uploaded, k8s job launched'},
-    ]
-  },
-  {
-    title: '4/6 - check scan status',
-    lines: [
-      {t:'prompt', text:'curl http://localhost:8000/scan/adc503af505d | jq .'},
-      {t:'output', text:'{'},
-      {t:'output', text:'  <span class="key">"scan_id"</span>: <span class="str">"adc503af505d"</span>,'},
-      {t:'output', text:'  <span class="key">"status"</span>: <span class="str">"scanning"</span>,'},
-      {t:'output', text:'  <span class="key">"model_name"</span>: <span class="str">"example_model.pt"</span>,'},
-      {t:'output', text:'  <span class="key">"file_scan"</span>: <span class="bool">null</span>,'},
-      {t:'output', text:'  <span class="key">"adversarial"</span>: <span class="bool">null</span>,'},
-      {t:'output', text:'  <span class="key">"verdict"</span>: <span class="bool">null</span>,'},
-      {t:'output', text:'  <span class="key">"findings_count"</span>: <span class="num">0</span>,'},
-      {t:'output', text:'  <span class="key">"atlas_ids"</span>: []'},
-      {t:'output', text:'}'},
-      {t:'', text:''},
-      {t:'comment', text:'# scanners still running in the k8s job'},
-    ]
-  },
-  {
-    title: '5/6 - kubernetes jobs',
-    lines: [
-      {t:'prompt', text:'kubectl get jobs -n modelguard'},
-      {t:'output', text:'NAME            STATUS    COMPLETIONS   DURATION   AGE'},
-      {t:'output', text:'scan-0b2bb3d1   Running   0/1           8h         8h'},
-      {t:'output', text:'scan-adc503af   Running   0/1           3s         3s'},
-      {t:'', text:''},
-      {t:'comment', text:'# each scan runs as its own k8s job'},
-      {t:'comment', text:'# picklescan, modelscan, fickling, modelaudit run inside'},
-    ]
-  },
-  {
-    title: '6/6 - list all scans',
-    lines: [
-      {t:'prompt', text:'curl http://localhost:8000/scans | jq .'},
-      {t:'output', text:'['},
-      {t:'output', text:'  {'},
-      {t:'output', text:'    <span class="key">"scan_id"</span>: <span class="str">"adc503af505d"</span>,'},
-      {t:'output', text:'    <span class="key">"status"</span>: <span class="str">"scanning"</span>,'},
-      {t:'output', text:'    <span class="key">"model_name"</span>: <span class="str">"example_model.pt"</span>,'},
-      {t:'output', text:'    <span class="key">"verdict"</span>: <span class="bool">null</span>'},
-      {t:'output', text:'  },'},
-      {t:'output', text:'  {'},
-      {t:'output', text:'    <span class="key">"scan_id"</span>: <span class="str">"0b2bb3d1635d"</span>,'},
-      {t:'output', text:'    <span class="key">"status"</span>: <span class="str">"scanning"</span>,'},
-      {t:'output', text:'    <span class="key">"model_name"</span>: <span class="str">"example_model.pt"</span>,'},
-      {t:'output', text:'    <span class="key">"verdict"</span>: <span class="bool">null</span>'},
-      {t:'output', text:'  }'},
-      {t:'output', text:']'},
-      {t:'', text:''},
-      {t:'success', text:'# done - 2 scans tracked, webhook blocks unscanned deploys'},
-    ]
+  { id: '01', label: 'cluster health', cmds: [
+    { cmd: 'kubectl get nodes', out:
+`NAME                        STATUS   ROLES    AGE   VERSION
+ip-10-0-3-99.ec2.internal   Ready    <none>   11h   v1.31.14-eks-9adbfea
+ip-10-0-4-97.ec2.internal   Ready    <none>   11h   v1.31.14-eks-9adbfea` },
+    { cmd: 'kubectl get pods -n modelguard', out:
+`NAME                                  READY   STATUS    RESTARTS   AGE
+modelguard-api-7476d45f96-j7ttl       1/1     Running   0          9h
+modelguard-api-7476d45f96-rj8mg       1/1     Running   0          9h
+modelguard-webhook-675f4954b9-5sqn4   1/1     Running   0          9h
+modelguard-webhook-675f4954b9-wvqbz   1/1     Running   0          9h` }
+  ]},
+  { id: '02', label: 'health check', cmds: [
+    { cmd: 'curl http://localhost:8000/health | jq .', out:
+`{
+  <span class="k">"status"</span>: <span class="s">"ok"</span>,
+  <span class="k">"version"</span>: <span class="s">"0.1.0"</span>,
+  <span class="k">"scans_total"</span>: <span class="n">1</span>,
+  <span class="k">"scans_active"</span>: <span class="n">1</span>
+}`, note: 'api is up, 1 scan already in progress' }
+  ]},
+  { id: '03', label: 'upload model', cmds: [
+    { cmd: 'curl -X POST http://localhost:8000/scan \\\n  -F "model=@examples/example_model.pt" \\\n  -F \'config={"run_file_scan": true}\' | jq .', out:
+`{
+  <span class="k">"scan_id"</span>: <span class="s">"adc503af505d"</span>,
+  <span class="k">"status"</span>: <span class="s">"scanning"</span>,
+  <span class="k">"model_name"</span>: <span class="s">"example_model.pt"</span>,
+  <span class="k">"config"</span>: {
+    <span class="k">"model_format"</span>: <span class="s">"pytorch"</span>,
+    <span class="k">"run_file_scan"</span>: <span class="b">true</span>,
+    <span class="k">"run_adversarial"</span>: <span class="b">false</span>
   }
+}`, note: 'model uploaded, k8s job launched' }
+  ]},
+  { id: '04', label: 'scan status', cmds: [
+    { cmd: 'curl http://localhost:8000/scan/adc503af505d | jq .', out:
+`{
+  <span class="k">"scan_id"</span>: <span class="s">"adc503af505d"</span>,
+  <span class="k">"status"</span>: <span class="s">"scanning"</span>,
+  <span class="k">"model_name"</span>: <span class="s">"example_model.pt"</span>,
+  <span class="k">"file_scan"</span>: <span class="b">null</span>,
+  <span class="k">"adversarial"</span>: <span class="b">null</span>,
+  <span class="k">"verdict"</span>: <span class="b">null</span>,
+  <span class="k">"findings_count"</span>: <span class="n">0</span>,
+  <span class="k">"atlas_ids"</span>: []
+}`, note: 'scanners still running in the k8s job' }
+  ]},
+  { id: '05', label: 'kubernetes jobs', cmds: [
+    { cmd: 'kubectl get jobs -n modelguard', out:
+`NAME            STATUS    COMPLETIONS   DURATION   AGE
+scan-0b2bb3d1   Running   0/1           8h         8h
+scan-adc503af   Running   0/1           3s         3s`, note: 'each scan runs as its own k8s job\npicklescan, modelscan, fickling, modelaudit run inside' }
+  ]},
+  { id: '06', label: 'list all scans', cmds: [
+    { cmd: 'curl http://localhost:8000/scans | jq .', out:
+`[
+  {
+    <span class="k">"scan_id"</span>: <span class="s">"adc503af505d"</span>,
+    <span class="k">"status"</span>: <span class="s">"scanning"</span>,
+    <span class="k">"model_name"</span>: <span class="s">"example_model.pt"</span>,
+    <span class="k">"verdict"</span>: <span class="b">null</span>
+  },
+  {
+    <span class="k">"scan_id"</span>: <span class="s">"0b2bb3d1635d"</span>,
+    <span class="k">"status"</span>: <span class="s">"scanning"</span>,
+    <span class="k">"model_name"</span>: <span class="s">"example_model.pt"</span>,
+    <span class="k">"verdict"</span>: <span class="b">null</span>
+  }
+]`, note: '2 scans tracked, webhook blocks unscanned deploys' }
+  ]}
 ];
 
-let current = -1;
-const term = document.getElementById('term');
-const pipsEl = document.getElementById('pips');
+let cur = -1;
+const block = document.getElementById('block');
+const pips = document.getElementById('pips');
+steps.forEach(() => { const d = document.createElement('div'); d.className = 'pip'; pips.appendChild(d); });
 
-steps.forEach((_, i) => {
-  const p = document.createElement('div');
-  p.className = 'pip';
-  pipsEl.appendChild(p);
-});
+function render(i) {
+  const s = steps[i];
+  document.getElementById('kicker').textContent = s.id + ' / ' + s.label;
+  document.getElementById('stepid').textContent = s.id + '/06';
 
-function render(idx) {
-  term.innerHTML = '';
-  const s = steps[idx];
-  document.getElementById('term-title').textContent = s.title;
-  document.getElementById('step-label').textContent = s.title;
-
-  let delay = 0;
-  s.lines.forEach((l, i) => {
-    const div = document.createElement('div');
-    div.className = 'line ' + l.t;
-    div.style.opacity = '0';
-    div.innerHTML = l.text || '&nbsp;';
-    term.appendChild(div);
-    setTimeout(() => { div.style.opacity = '1'; }, delay);
-    delay += l.t === 'prompt' ? 80 : 30;
+  let html = '';
+  s.cmds.forEach(c => {
+    html += '<div class="cmd">' + c.cmd.replace(/\n/g, '<br>&nbsp;&nbsp;') + '</div>';
+    html += '<div class="out">' + c.out + '</div>';
+    if (c.note) html += '<div class="note">' + c.note.replace(/\n/g, '</div><div class="note">') + '</div>';
   });
+  block.innerHTML = html;
 
-  document.querySelectorAll('.pip').forEach((p, i) => {
-    p.className = 'pip' + (i < idx ? ' done' : i === idx ? ' active' : '');
+  document.querySelectorAll('.pip').forEach((p, j) => {
+    p.className = 'pip' + (j < i ? ' done' : j === i ? ' on' : '');
   });
-
-  document.getElementById('prev-btn').disabled = idx <= 0;
-  const nb = document.getElementById('next-btn');
-  nb.textContent = idx >= steps.length - 1 ? 'restart' : 'next →';
-  nb.classList.toggle('btn-primary', true);
+  document.getElementById('prev').disabled = i <= 0;
+  const nb = document.getElementById('next');
+  nb.textContent = i >= steps.length - 1 ? 'restart' : 'next';
+  nb.classList.toggle('go', i < steps.length - 1);
 }
 
-function next() {
-  if (current >= steps.length - 1) { current = -1; }
-  current++;
-  render(current);
-}
-
-function prev() {
-  if (current > 0) { current--; render(current); }
+function go(dir) {
+  if (dir > 0 && cur >= steps.length - 1) { cur = -1; }
+  cur = Math.max(0, Math.min(steps.length - 1, cur + dir));
+  render(cur);
 }
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
-  if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
 });
 </script>
+
 </body>
 </html>
