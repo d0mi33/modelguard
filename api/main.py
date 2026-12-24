@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -10,8 +11,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import ValidationError
 
 from . import jobs
@@ -21,11 +22,23 @@ from .report import generate_report
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("modelguard.api")
 
-VERSION = "0.2.0"
-MAX_UPLOAD = 500 * 1024 * 1024
+VERSION = "0.3.0"
+MAX_UPLOAD = 500 * 1024 * 1024  # per file, a request carries up to two
 STATUS = {"PASS": ScanStatus.PASSED, "WARN": ScanStatus.PASSED, "FAIL": ScanStatus.FAILED}
 
 app = FastAPI(title="ModelGuard", description="ML model security scanning pipeline", version=VERSION)
+
+
+@app.middleware("http")
+async def refuse_big_requests(request: Request, call_next):
+    """The body is on disk by the time start_scan runs, so look at the announced size first."""
+    if request.method == "POST":
+        size = request.headers.get("content-length")
+        if size is None:
+            return JSONResponse({"detail": "send a Content-Length"}, 411)
+        if int(size) > 2 * MAX_UPLOAD + 2**20:
+            return JSONResponse({"detail": f"files can have up to {MAX_UPLOAD >> 20} MB"}, 413)
+    return await call_next(request)
 
 
 @app.post("/scan", response_model=ScanResponse)
@@ -44,6 +57,7 @@ def start_scan(
         if upload and (upload.size or 0) > MAX_UPLOAD:
             raise HTTPException(413, f"{upload.filename} is over the {MAX_UPLOAD >> 20} MB limit")
 
+    _collect()
     scan_id = uuid.uuid4().hex[:12]
     # model and data get their own folders, so one can't overwrite the other
     model_file = _store(scan_id, "model", model)
@@ -53,6 +67,7 @@ def start_scan(
         "status": ScanStatus.QUEUED,
         "created_at": _now(),
         "model_name": Path(model_file).name,
+        "sha256": _sha256(jobs.STORAGE_DIR / scan_id / "input" / model_file),
         "config": options.model_dump(),
         "jobs": [],
         "results": {},
@@ -64,7 +79,9 @@ def start_scan(
             scan["jobs"].append("scan")
             jobs.start("scan", scan_id, {"--model": model_file})
         if options.run_adversarial and data_file:
-            settings = options.model_dump_json(exclude={"run_file_scan", "run_adversarial"})
+            settings = options.model_dump_json(
+                exclude={"run_file_scan", "run_adversarial", "max_evasion", "max_leak"}
+            )
             scan["jobs"].append("test")
             jobs.start("test", scan_id, {"--model": model_file, "--data": data_file}, "--config", settings)
     finally:
@@ -79,13 +96,11 @@ def start_scan(
 @app.get("/scan/{scan_id}", response_model=ScanResult)
 def get_scan(scan_id: str):
     scan = _load(scan_id)
-    test = scan["results"].get("test") or {}
     findings = scan.get("findings", [])
     return {
         **scan,
         "file_scan": scan["results"].get("scan"),
-        "adversarial": test.get("adversarial") or ({"error": test["error"]} if "error" in test else None),
-        "membership": test.get("membership"),
+        "attacks": scan["results"].get("test"),
         "findings_count": len(findings),
         "atlas_ids": sorted({f["atlas_id"] for f in findings}),
     }
@@ -123,6 +138,18 @@ def _store(scan_id: str, folder: str, upload: UploadFile) -> str:
     return f"{folder}/{name}"
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _collect() -> None:
+    """Finish scans nobody asked about since, or their uploads would stay on the volume."""
+    for record in jobs.STORAGE_DIR.glob("*/record.json"):
+        if (record.parent / "input").exists():
+            _load(record.parent.name)
+
+
 def _record(scan_id: str) -> Path:
     return jobs.STORAGE_DIR / scan_id / "record.json"
 
@@ -148,9 +175,8 @@ def _refresh(scan: dict) -> None:
     for kind in scan["jobs"]:
         if kind in scan["results"]:
             continue
-        state = jobs.state(
-            kind, scan["scan_id"]
-        )  # before looking for the file, or a job could finish in between
+        # Ask before looking for the file, or a job could finish in between.
+        state = jobs.state(kind, scan["scan_id"])
         result = jobs.STORAGE_DIR / scan["scan_id"] / kind / "result.json"
         if result.exists():
             scan["results"][kind] = json.loads(result.read_text())
@@ -163,17 +189,14 @@ def _refresh(scan: dict) -> None:
         _save(scan)
         return
 
-    file_scan, test = scan["results"].get("scan"), scan["results"].get("test")
-    adversarial = test if test and "error" in test else (test or {}).get("adversarial")
     report, verdict, summary, findings = generate_report(
-        scan["scan_id"], scan["model_name"], file_scan, adversarial, (test or {}).get("membership")
+        scan, scan["results"].get("scan"), scan["results"].get("test")
     )
     scan.update(
         report=report,
         verdict=verdict,
         summary=summary,
         findings=findings,
-        sha256=(file_scan or {}).get("sha256"),
         status=STATUS.get(verdict, ScanStatus.ERROR),
         completed_at=_now(),
     )

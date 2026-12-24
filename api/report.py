@@ -15,18 +15,12 @@ ATLAS = {
 
 
 def generate_report(
-    scan_id: str,
-    model_name: str,
-    file_scan: dict | None,
-    adversarial: dict | None = None,
-    membership: dict | None = None,
+    scan: dict, file_scan: dict | None, test: dict | None = None
 ) -> tuple[str, str, str, list[dict]]:
     """Return the report text, the verdict, a one line summary and the findings."""
     findings, gaps, ran = [], [], []
-
     _check_file(file_scan, findings, gaps, ran)
-    _check_adversarial(adversarial, findings, gaps, ran)
-    _check_membership(membership, findings, gaps, ran)
+    _check_attacks(test, scan["config"], findings, gaps, ran)
 
     if any(f["severity"] in ("Critical", "High") for f in findings):
         verdict = "FAIL"
@@ -47,9 +41,9 @@ def generate_report(
         "| | |",
         "|---|---|",
         f"| Verdict | **{verdict}** |",
-        f"| Model | {_code(model_name)} |",
-        f"| SHA-256 | {_code((file_scan or {}).get('sha256', 'unknown'))} |",
-        f"| Scan | {_code(scan_id)} |",
+        f"| Model | {_code(scan['model_name'])} |",
+        f"| SHA-256 | {_code(scan['sha256'])} |",
+        f"| Scan | {_code(scan['scan_id'])} |",
         f"| Date | {now} |",
         "",
     ]
@@ -66,60 +60,69 @@ def generate_report(
     return "\n".join(lines) + "\n", verdict, summary, findings
 
 
-def _check_file(scan: dict | None, findings: list, gaps: list, ran: list) -> None:
-    if not scan:
+def _check_file(result: dict | None, findings: list, gaps: list, ran: list) -> None:
+    if not result:
         gaps.append("the file was not scanned")
         return
-    if "error" in scan:
-        gaps.append(f"file scan failed, {scan['error']}")
+    if "error" in result:
+        gaps.append(f"the file could not be scanned, {result['error']}")
         return
 
-    for name, r in scan["scanners"].items():
-        ran.append((name, r["verdict"], " ".join(_code(f) for f in r["findings"][:3])))
+    for name, r in result["scanners"].items():
+        said = f" (it said {r['said']})" if "said" in r else ""
+        ran.append((name, r["verdict"] + said, " ".join(_code(f) for f in r["findings"][:3])))
 
-    def by(verdict):
-        return ", ".join(n for n, r in scan["scanners"].items() if r["verdict"] == verdict)
+    def by(*verdicts):
+        return ", ".join(n for n, r in result["scanners"].items() if r["verdict"] in verdicts)
 
-    if scan["verdict"] == "malicious":
-        calls = [f for r in scan["scanners"].values() if r["verdict"] == "malicious" for f in r["findings"]]
-        call = next((f" ({c})" for c in calls if re.fullmatch(r"[\w.]{1,80}", c)), "")
-        findings.append(_finding("malicious", "Critical", f"called malicious by {by('malicious')}{call}"))
-    elif scan["verdict"] == "warning":
-        findings.append(
-            _finding("suspicious", "Medium", f"holds more than plain weights, says {by('warning')}")
+    if result["verdict"] == "malicious":
+        text = f"called malicious by {by('malicious')}{_calls(result, 'malicious', 1)}"
+        findings.append(_finding("malicious", "Critical", text))
+    elif result["verdict"] == "warning":
+        text = (
+            f"holds more than plain weights, says {by('warning', 'malicious')}{_calls(result, 'warning', 3)}"
         )
-    elif scan["verdict"] == "incomplete":
+        findings.append(_finding("suspicious", "Medium", text))
+    elif result["verdict"] == "incomplete":
         gaps.append(f"the file could not be read to the end by {by('error')}")
-    elif scan["verdict"] != "clean":
+    elif result["verdict"] != "clean":
         gaps.append("no scanner understands this file format")
 
 
-def _check_adversarial(result: dict | None, findings: list, gaps: list, ran: list) -> None:
+def _calls(result: dict, verdict: str, show: int) -> str:
+    """What the file wants to call, as far as the scanners named it."""
+    found = [f for r in result["scanners"].values() if r["verdict"] == verdict for f in r["findings"]]
+    names = list(dict.fromkeys(f for f in found if re.fullmatch(r"[\w.]{1,80}", f)))
+    if not names:
+        return ""
+    more = f" and {len(names) - show} more" if len(names) > show and show > 1 else ""
+    return f" ({', '.join(names[:show])}{more})"
+
+
+def _check_attacks(result: dict | None, config: dict, findings: list, gaps: list, ran: list) -> None:
     if result is None:
-        ran.append(("adversarial tests", "not run", "no data file, or switched off"))
+        ran.append(("attacks", "not run", "no data file, or switched off"))
         return
     if "error" in result:
-        gaps.append(f"adversarial tests failed, {result['error']}")
+        gaps.append(f"the attacks failed, {result['error']}")
         return
 
+    limit = config["max_evasion"]
     for kind, label in (("evasion", "white-box evasion"), ("blackbox", "black-box evasion")):
         r = result[kind]
         rate = r["success_rate"]
         ran.append((label, f"{rate:.0%} flipped", f"{r['n_targets']} samples, eps {r['eps']}"))
-        if rate > 0.1:
-            severity = "High" if rate > 0.5 else "Medium"
-            findings.append(_finding(kind, severity, f"{label} flips {rate:.0%} of detected samples"))
+        if limit is not None and rate > limit:
+            findings.append(_finding(kind, "High", f"{label} flips {rate:.0%}, the limit is {limit:.0%}"))
 
-
-def _check_membership(result: dict | None, findings: list, gaps: list, ran: list) -> None:
-    if result is None:
+    if "membership" not in result:
         return
-    tpr = result["tpr_at_1pct_fpr"]
-    ran.append(("membership inference", f"AUC {result['auc']:.2f}", f"{tpr:.1%} TPR at 1% FPR"))
-    if tpr > 0.05:
-        findings.append(
-            _finding("membership", "Medium", f"training records can be told apart, {tpr:.1%} TPR at 1% FPR")
-        )
+    limit, r = config["max_leak"], result["membership"]
+    rate = r["tpr_at_1pct_fpr"]
+    ran.append(("membership inference", f"AUC {r['auc']:.2f}", f"{rate:.1%} TPR at 1% FPR"))
+    if limit is not None and rate > limit:
+        text = f"{rate:.1%} of the training records stand out, the limit is {limit:.1%}"
+        findings.append(_finding("membership", "High", text))
 
 
 def _finding(kind: str, severity: str, text: str) -> dict:

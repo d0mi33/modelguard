@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -28,7 +29,7 @@ def scanner(tmp_path, monkeypatch):
         def finish(self, scan_id):
             folder = tmp_path / scan_id / "scan"
             folder.mkdir(exist_ok=True)
-            result = {"sha256": "ab", "verdict": self.verdict, "scanners": {}}
+            result = {"verdict": self.verdict, "scanners": {}}
             (folder / "result.json").write_text(json.dumps(result))
 
     fake = Fake()
@@ -57,6 +58,12 @@ def test_verdicts(client, scanner, result, verdict, status):
     scan = client.get(f"/scan/{scan_id}").json()
     assert (scan["verdict"], scan["status"]) == (verdict, status)
     assert verdict in client.get(f"/scan/{scan_id}/report").text
+
+
+def test_hash_is_there_before_the_verdict(client, scanner):
+    scanner.verdict, scanner.state = None, "running"
+    scan_id = upload(client, content=b"hello").json()["scan_id"]
+    assert client.get(f"/scan/{scan_id}").json()["sha256"] == hashlib.sha256(b"hello").hexdigest()
 
 
 def test_pending_until_the_job_is_done(client, scanner):
@@ -100,6 +107,13 @@ def test_upload_is_deleted_after_the_scan(client, scanner, tmp_path):
     assert client.get("/scans").json()[0]["verdict"] == "PASS"
 
 
+def test_an_upload_nobody_asked_about_goes_with_the_next_one(client, scanner, tmp_path):
+    forgotten = upload(client).json()["scan_id"]
+    assert (tmp_path / forgotten / "input").exists()
+    upload(client)
+    assert not (tmp_path / forgotten / "input").exists()
+
+
 @pytest.mark.parametrize("name", ["../../etc/passwd", ".hidden", "a b|c.pt", "-rf"])
 def test_file_names_are_tamed(client, scanner, name):
     stored = upload(client, name=name).json()["model_name"]
@@ -122,6 +136,16 @@ def test_bad_requests(client, scanner, monkeypatch):
     assert client.get("/scan/..%2f..%2fetc").status_code == 404
     monkeypatch.setattr(main, "MAX_UPLOAD", 3)
     assert upload(client).status_code == 413
+
+
+def test_size_is_checked_before_the_body_is_read(client):
+    def body():
+        yield b"x"
+        raise AssertionError("read on after the first chunk")
+
+    assert client.post("/scan", content=body()).status_code == 411
+    headers = {"Content-Length": str(3 * main.MAX_UPLOAD)}
+    assert client.post("/scan", content=b"x", headers=headers).status_code == 413
 
 
 def test_health(client):

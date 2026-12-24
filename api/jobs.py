@@ -127,7 +127,7 @@ def _manifest(kind: str, name: str, scan_id: str, args: list[str]) -> dict:
         ],
         "volumes": [
             {"name": "data", "persistentVolumeClaim": {"claimName": VOLUME_CLAIM}},
-            {"name": "tmp", "emptyDir": {}},
+            {"name": "tmp", "emptyDir": {"sizeLimit": "4Gi"}},
         ],
     }
     for key in ("affinity", "nodeSelector", "tolerations", "imagePullSecrets"):
