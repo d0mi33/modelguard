@@ -1,24 +1,20 @@
 # threat model
 
-## what we're protecting
+## what it is for
 
-- Model integrity - deployed models haven't been tampered with
-- Training data privacy - model doesn't leak membership information
-- Robustness - model isn't trivially evadable
-- Deployment pipeline - untested models can't reach production
+**A model file that runs code when it is loaded** (ATLAS AML.T0010.003, AML.T0011.000). Pickle can carry any Python call, and PyTorch checkpoints, joblib dumps and plain `.pkl` files are all pickle inside. Four scanners read the file in a pod with no network. If one of them finds a dangerous call, pods that name the scan don't start.
 
-## attack surfaces
+**A model that is easy to fool** (AML.T0015, AML.T0040). Small nudges to an input flip the answer. Measured with and without access to the weights.
 
-**Model file supply chain** (ATLAS AML.T0010) - Attacker publishes a poisoned model on HuggingFace or compromises an internal registry. The pickle format allows arbitrary code execution on load. We catch this with four independent file scanners running in isolated pods with no network.
+**A model that gives away its training data** (AML.T0024.000). Loss based membership inference, reported as AUC and TPR at 1% FPR.
 
-**Adversarial evasion** (ATLAS AML.T0015) - Attacker crafts inputs that flip the model's decision. We measure worst-case with PGD (white-box) and random search (black-box, query-limited).
+**Skipping the check** (AML.T0011). A scan id that failed, never finished or never existed is refused. So is every scan id while the API or the webhook is down, because the default is to fail closed. That can't take the cluster down with it: pods without the annotation never go through the webhook.
 
-**Membership inference** (ATLAS AML.T0137) - Attacker determines whether specific records were in the training set. We run loss-based inference and report AUC + TPR at 1% FPR.
+## what gets past it
 
-**Deployment bypass** (ATLAS AML.T0011) - Someone deploys a model that was never scanned. The admission webhook blocks pods that reference a failed or missing scan.
-
-## trust boundaries
-
-Everything inside the cluster is trusted infrastructure. The uploaded model file is the only untrusted input. Scanner and tester pods are sandboxed: no egress, non-root, seccomp, dropped caps. The API sanitizes filenames and enforces upload size limits. The webhook validates scan IDs as hex before using them in URLs.
-
-The webhook is fail-open - if the API is down, pods are allowed with a warning. This is deliberate: blocking the entire cluster because the scan API is flaky would be worse than the risk it's supposed to prevent.
+- **Pods without the annotation.** Nothing makes people add it. Use a policy (Kyverno, Gatekeeper, ValidatingAdmissionPolicy) if it has to be there.
+- **A good scan id on a pod that loads something else.** The webhook sees the id, not the file. The report has the SHA-256 of what was scanned, compare it where the model is loaded.
+- **New tricks.** The scanners mostly look for calls known to be dangerous, and ways around them get published regularly. PASS means four scanners found nothing. It does not mean safe.
+- **Behaviour trained into the weights.** A model can be clean as a file and still answer wrong on a secret trigger. Nothing here looks for that.
+- **Code next to the model.** Custom Python files, configs and templates that ship in the same repository are not scanned.
+- **Anyone who can reach the API.** It has no login. The chart keeps it inside the cluster, and only the webhook and pods labelled `modelguard.io/client: "true"` can talk to it.

@@ -1,86 +1,114 @@
 # modelguard
 
-Kubernetes-native security pipeline for ML models. Scans for supply-chain backdoors and adversarial vulnerabilities before anything gets deployed.
+Scans ML model files and keeps the bad ones out of a Kubernetes cluster.
 
 ![demo](docs/demo.gif)
 
 ## Why
 
-Pickle files execute arbitrary code on load. Models from public hubs can ship with backdoors baked in. And once a model is live, adversarial inputs can flip its predictions. Nobody's scanning for this stuff the way we scan code in CI. This does that.
+A pickle file is a small program. Open one with `pickle.load`, `joblib.load` or `torch.load(..., weights_only=False)` and whatever is inside runs with your permissions. PyTorch made the safe mode the default in 2.6, which helps until someone turns it off to get an old checkpoint to load.
+
+There are good open source scanners for this. The step I was missing comes after the scan: something that stops the pod when the answer is no. ModelGuard runs four of them on every upload, and a small admission webhook refuses pods that point at a model that didn't pass.
 
 ## How it works
 
-You upload a model to the API. It spins up two K8s Jobs:
+1. Upload a model to the API.
+2. A Job runs [picklescan](https://github.com/mmaitre314/picklescan), [ModelScan](https://github.com/protectai/modelscan), [Fickling](https://github.com/trailofbits/fickling) and [ModelAudit](https://github.com/promptfoo/promptfoo) on it, with no network and no Kubernetes token.
+3. If you send test data along, a second Job attacks the model: PGD, black-box queries, membership inference.
+4. You get a report with a verdict and [MITRE ATLAS](https://atlas.mitre.org/) ids.
+5. Put the scan id on your pod. Before the pod may start, the webhook asks the API how that scan went.
 
-1. **File scan** - runs picklescan, ModelScan, Fickling, and ModelAudit looking for hidden code exec in pickle/safetensors/ONNX files
-2. **Adversarial test** - PGD evasion, black-box query attacks, membership inference
+| Verdict | What happened | Pod |
+|---|---|---|
+| `PASS` | the file was read to the end and nothing came up | starts |
+| `WARN` | the file holds more than plain weights, or small nudges fool the model | starts, `kubectl` shows the warning |
+| `FAIL` | a scanner found a dangerous call, or the model is very easy to fool | refused |
+| `INCOMPLETE` | a check crashed, or no scanner could read the file | refused |
 
-Everything gets rolled into a report with [MITRE ATLAS](https://atlas.mitre.org/) technique IDs. Model gets a PASS or FAIL.
+A scan that is still running, or never existed, is refused too.
 
-There's also a Go admission webhook that blocks pod deployments referencing a failed or unscanned model (opt-in via annotation).
+## Try it
 
-```
-model upload --> API --> scanner job --> report (PASS/FAIL)
-                 |          |
-                 +--> tester job --+
-                                   v
-pod create --> admission webhook --> allow / deny
-```
-
-## Quickstart
+Needs Docker and Python 3:
 
 ```bash
-make build && make up
-
-# generate an example model (needs torch)
-python examples/create_example_model.py
-
-# scan it
-curl -X POST http://localhost:8000/scan \
-  -F "model=@examples/example_model.pt" \
-  -F 'config={"run_file_scan": true, "run_adversarial": true}'
+make demo
 ```
 
-Or just `make demo`.
+That starts the API on localhost and scans two files, a clean one and one with a harmless trap inside. For your own model:
+
+```bash
+./scripts/scan.sh model.pt              # file scan
+./scripts/scan.sh model.pt data.npz     # plus the attacks
+```
+
+Only the scanner, no Docker:
+
+```bash
+pip install -r scanner/requirements.txt
+python -m scanner.scan --model model.pt --exit-code
+```
+
+In GitHub Actions:
+
+```yaml
+jobs:
+  model:
+    uses: d0mi33/modelguard/.github/workflows/scan.yaml@main
+    with:
+      model: models/classifier.pt
+```
 
 ### On Kubernetes
 
+Build the images, push them somewhere your cluster can pull from, and install the chart:
+
 ```bash
-helm install modelguard helm/modelguard -n modelguard --create-namespace
+make images
+helm install modelguard helm/modelguard -n modelguard --create-namespace \
+  --set global.imageRegistry=registry.example.com
 ```
 
-Webhook watches for pods with `modelguard.io/scan-id` annotations and checks the verdict before letting them through.
+Then name the scan on the pod. In a Deployment this goes under `spec.template.metadata`, because the pod is what gets checked.
 
-### Infrastructure
+```yaml
+metadata:
+  annotations:
+    modelguard.io/scan-id: 51c0a7c5a5de
+```
 
-Terraform for a full EKS setup is in `terraform/`. VPC, cluster, ECR repos, S3 model storage, IRSA roles. Copy `terraform.tfvars.example` and fill in your values.
+`make e2e` runs the whole thing on a throwaway [kind](https://kind.sigs.k8s.io/) cluster, and so does CI on every push.
+
+### On AWS
+
+`terraform/` has a VPC, an EKS cluster, ECR repositories, an S3 bucket and the IAM roles. Copy `terraform.tfvars.example` and fill in your values. On EKS, install the chart with `--set storage.storageClass=gp2`.
+
+## What it doesn't do
+
+- Pods without the annotation are not checked. If it has to be there, enforce it with a policy.
+- The webhook sees the scan id, not the file the pod ends up loading. The report has the SHA-256 of what was scanned, so you can compare.
+- Scanners look for known bad calls, and people keep finding ways around them. `PASS` means four scanners found nothing, not that the model is safe. Use safetensors where you can.
+- It looks for code in the model file. It can't see a backdoor trained into the weights, and it doesn't read the Python files that come with a model.
+- The attacks only know one small network for tabular data, `build_model` in `tester/test_model.py`.
+- Joblib dumps with arrays inside usually get refused, the scanners can't read them to the end.
+- Files up to 500 MB. The API has no login, keep it inside the cluster.
+
+More in [docs/threat-model.md](docs/threat-model.md) and [docs/architecture.md](docs/architecture.md).
 
 ## Layout
 
 ```
-api/           FastAPI service (upload, orchestrate, report)
-scanner/       file scanner (picklescan, ModelScan, Fickling, ModelAudit)
-tester/        adversarial testing (PGD, black-box, membership inference)
-webhook/       Go admission webhook
-helm/          Helm chart
-terraform/     AWS EKS infra
-.github/       CI/CD workflows
-tests/         pytest suite
+api/         takes uploads, starts jobs, writes reports
+scanner/     the four file scanners
+tester/      the attacks
+webhook/     admission webhook, in Go
+helm/        chart
+terraform/   EKS setup
+tests/       unit tests and the kind run
 ```
 
-## Security
-
-- Scanner and tester pods are isolated: no egress, non-root, seccomp, all caps dropped
-- Webhook is fail-open. If the API is down, pods go through with a warning
-- Scan IDs validated as hex before hitting the API (prevents SSRF through annotation injection)
-- Uploaded filenames sanitized against path traversal
-- RBAC scoped per component. API can create Jobs, scanner pods get read-only
-
-## Tests
-
 ```bash
-make test      # pytest + go test
-make lint      # ruff + go vet
+make test lint
 ```
 
 ## License

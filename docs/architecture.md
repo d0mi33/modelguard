@@ -1,37 +1,37 @@
 # architecture
 
-## components
+```
+upload ──> API ──> scanner Job ──> result.json ──┐
+            │ └──> tester Job ───> result.json ──┤
+            │                                    v
+            └── record.json (verdict, report) <──┘
+                     ^
+pod create ──> webhook asks for the verdict ──> allow / deny
+```
 
-**API** (`api/`) - FastAPI. Handles file uploads, creates K8s Jobs for scanning and testing, polls for results, generates the report. Stores scans in memory (swap for Redis/Postgres in production).
+## parts
 
-**Scanner** (`scanner/`) - Runs as a K8s Job. Calls picklescan, ModelScan, Fickling, and ModelAudit on the uploaded model file. Writes results to a shared PVC as `scan.json`.
+**API** (`api/`), FastAPI. Stores the upload on a volume, starts the Jobs, reads what they leave behind and writes one record per scan. The record is a JSON file next to the results, so a restart doesn't lose verdicts. The uploaded model is deleted once the verdict is in.
 
-**Tester** (`tester/`) - Runs as a K8s Job. Loads the model and test data, runs PGD evasion, black-box attacks, and membership inference. Writes `test.json`.
+**Scanner** (`scanner/`), a Job. Runs picklescan, ModelScan, Fickling and ModelAudit and boils their answers down to one word. A scanner that crashes, times out or can't read the file to the end is never counted as clean.
 
-**Webhook** (`webhook/`) - Go binary. ValidatingAdmissionWebhook that intercepts pod CREATE requests, checks for `modelguard.io/scan-id` annotation, queries the API, and blocks the pod if the scan failed. Fail-open if the API is unreachable.
+**Tester** (`tester/`), a Job, only when the upload comes with test data. Tries to nudge detected samples past the model with PGD and with a random search that only sees scores, and checks if training records stand out. Every feature may move 0.1 standard deviations by default.
 
-**Report generator** (`api/report.py`) - Builds a markdown report from scan + test results. Maps findings to MITRE ATLAS technique IDs (AML.T0011, AML.T0015, AML.T0040, AML.T0137, etc).
+**Webhook** (`webhook/`), Go, no dependencies. Kubernetes calls it for pods that carry `modelguard.io/scan-id`, and only for those.
 
-## data flow
+**Report** (`api/report.py`). Findings, what ran, what could not be checked, and the MITRE ATLAS ids.
 
-1. User POSTs model file to `/scan`
-2. API saves it to the PVC, creates scanner and tester Jobs
-3. Jobs read model from PVC, write results back
-4. API polls job status, reads result files, generates report
-5. Later: user deploys a pod with `modelguard.io/scan-id=<id>` annotation
-6. Webhook intercepts, calls `GET /scan/<id>`, allows or denies
+## what the jobs can touch
 
-## security boundaries
+The upload is the one thing nobody trusts, so whatever opens it is boxed in:
 
-The uploaded model is untrusted. Scanner and tester pods are sandboxed:
-- NetworkPolicy: no egress except DNS and the API service
-- PodSecurity: non-root, seccomp RuntimeDefault, drop ALL capabilities
-- RBAC: separate service accounts - API can create Jobs, scanner/tester get minimal read-only
+- no network, apart from the node it runs on, which Kubernetes always lets a pod reach
+- no Kubernetes token
+- not root, read-only root filesystem, all capabilities dropped, default seccomp profile
+- its own upload (read-only) and its own result folder, not other scans and not the verdicts
 
-The webhook validates scan IDs as hex before using them in API calls to prevent path injection.
+Only the API has a Kubernetes token. It can create and read Jobs in its own namespace, nothing else.
 
-## deployment options
+## without a cluster
 
-- **Local**: docker-compose runs the API; scanner/tester fall back to subprocess mode
-- **Kubernetes**: Helm chart sets up the full pipeline with RBAC, NetworkPolicy, PVC, webhook
-- **AWS**: Terraform creates VPC, EKS cluster, ECR repos, S3 bucket, IAM/IRSA roles
+`docker compose` builds one image with everything, and the API runs the scanner and the tester as subprocesses. Handy for trying it out, but there is no sandbox around them then.
