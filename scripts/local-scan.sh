@@ -1,32 +1,12 @@
 #!/usr/bin/env bash
+# Run the checks straight from the source tree, no API, Docker or Kubernetes.
+# Usage: local-scan.sh model.pt [data.npz]
 set -euo pipefail
+model=$(realpath "${1:?usage: local-scan.sh model.pt [data.npz]}")
+data=${2:+$(realpath "$2")}
+cd "$(dirname "$0")/.."
 
-# Run scanner and tester locally without Docker or Kubernetes
-MODEL_PATH="${1:?Usage: $0 <model.pt> [data.npz]}"
-DATA_PATH="${2:-}"
-OUTPUT_DIR="${3:-/tmp/modelguard-results}"
-
-mkdir -p "$OUTPUT_DIR"
-
-echo "=== ModelGuard Local Scan ==="
-echo "Model: $MODEL_PATH"
-echo "Output: $OUTPUT_DIR"
-echo ""
-
-# File scan
-echo "--- File Scan ---"
-python3 -m scanner.scan --model "$MODEL_PATH" --output "$OUTPUT_DIR/scan.json"
-echo ""
-cat "$OUTPUT_DIR/scan.json" | python3 -m json.tool
-echo ""
-
-# Adversarial test (if data provided)
-if [ -n "$DATA_PATH" ]; then
-    echo "--- Adversarial Testing ---"
-    python3 -m tester.test_model --model "$MODEL_PATH" --data "$DATA_PATH" --output "$OUTPUT_DIR/test.json"
-    echo ""
-    cat "$OUTPUT_DIR/test.json" | python3 -m json.tool
+python3 -m scanner.scan --model "$model" --exit-code
+if [ -n "$data" ]; then
+  python3 -m tester.test_model --model "$model" --data "$data" --output "$(mktemp -d)/test.json"
 fi
-
-echo ""
-echo "Results saved to $OUTPUT_DIR/"
