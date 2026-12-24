@@ -47,7 +47,7 @@ It also goes the other way. As soon as ModelAudit has a finding, its exit code n
 
 The upload is the one thing nobody trusts, so whatever opens it is boxed in:
 
-- no network, apart from the node it runs on, which Kubernetes always lets a pod reach
+- no network, apart from the node it runs on, which Kubernetes always lets a pod reach. This is a NetworkPolicy, so it needs a network plugin that enforces those
 - no Kubernetes token
 - not root, read-only root filesystem, all capabilities dropped, default seccomp profile
 - its own upload (read-only) and its own result folder, not other scans and not the verdicts
@@ -57,7 +57,7 @@ Only the API has a Kubernetes token. It can create and read Jobs in its own name
 ## things to know when you run it
 
 - The app's namespace has to be able to pull the webhook image, because the file check comes from there. Nodes of another CPU type need an image built for them.
-- Helm makes a new certificate for the webhook on every install and upgrade. Tools that render the chart again and again, like Argo CD, would replace it each time.
+- Helm makes a certificate for the webhook on the first install and keeps it on upgrades. Tools that only render the chart, like Argo CD, can't look up the old one and make a new one every time.
 - With the API or the webhook down, pods that name a scan have to wait. `webhook.failurePolicy: Ignore` turns that around.
 
 ## without a cluster

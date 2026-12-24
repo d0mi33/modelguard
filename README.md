@@ -24,7 +24,7 @@ ModelGuard asks four of them, weighs up the answers, and makes the cluster act o
 
 ## Does it work?
 
-`python -m tests.corpus` scans 40 trapped files and 40 ordinary ones. The traps sit in 20 different places a loader would run them from, and call 20 other functions besides `os.system`. The ordinary files come out of PyTorch, scikit-learn, Keras, ONNX, NumPy and joblib.
+There are 40 trapped files and 40 ordinary ones to find out. The traps sit in 20 different places a loader would run them from, and call 20 other functions besides `os.system`. The ordinary files come out of PyTorch, scikit-learn, Keras, ONNX, NumPy and joblib.
 
 | | Traps caught | False alarms | Warnings |
 |---|---|---|---|
@@ -36,7 +36,15 @@ ModelGuard asks four of them, weighs up the answers, and makes the cluster act o
 
 A false alarm is an ordinary file that gets called malicious or makes the scanner give up. The one left is gradient boosting saved with joblib, which puts a second pickle in the middle of the first. None of the four can follow that, so ModelGuard says so instead of guessing.
 
-The rules were written with these files at hand, so read the table as a regression test, not as a benchmark. CI runs it on every push, in the image the cluster uses. For numbers on real malware, a [paper from November 2026](https://arxiv.org/abs/2611.08745) ran the same four on 41 malicious models from Hugging Face and they caught 29%, 56%, 80% and 93%.
+The rules were written with these files at hand, so read the table as a regression test, not as a benchmark. For numbers on real malware, a [paper from November 2026](https://arxiv.org/abs/2611.08745) ran the same four on 41 malicious models from Hugging Face. ModelScan caught 29%, picklescan 56%, Fickling 80% and ModelAudit 93%.
+
+CI runs this on every push, in the image the cluster uses. To do it yourself, with Python 3.12 and Docker:
+
+```bash
+pip install -r scanner/requirements.txt -r tester/requirements.txt -r tests/requirements.txt
+docker build -t modelguard-scanner -f scanner/Dockerfile .
+python -m tests.corpus --image modelguard-scanner
+```
 
 ## How it works
 
@@ -72,9 +80,9 @@ That starts the API on localhost and scans two files, a clean one and one with a
 ./scripts/scan.sh model.pt2 data.npz    # plus the attacks
 ```
 
-The attacks work on any classifier saved with `torch.export.save`. The data file holds `X_train`, `y_train`, `X_test` and `y_test`. They only report what they find, until you set a limit with `max_evasion` or `max_leak`.
+The attacks work on classifiers that were saved with `torch.export.save` and take one float tensor, like images or table rows. The data file holds `X_train`, `y_train`, `X_test` and `y_test`. They only report what they find, until you set a limit with `max_evasion` or `max_leak`.
 
-Only the scanner, no Docker:
+Only the scanner, no Docker, but it has to be Python 3.12:
 
 ```bash
 pip install -r scanner/requirements.txt
@@ -93,7 +101,7 @@ jobs:
 
 ### On Kubernetes
 
-Needs 1.30 or newer. Build the images, push them somewhere your cluster can pull from, and install the chart:
+Needs 1.30 or newer, and a network plugin that enforces network policies. Without one the scan jobs do have a network. Build the images, push them somewhere your cluster can pull from, and install the chart:
 
 ```bash
 make images
@@ -120,7 +128,7 @@ kubectl label namespace serving modelguard.io/guard=true
 
 ### On AWS
 
-`terraform/` has a VPC, an EKS cluster, ECR repositories and the IAM roles. Copy `terraform.tfvars.example` and fill in your values. On EKS, install the chart with `--set storage.storageClass=gp2`.
+`terraform/` has a VPC, an EKS cluster with network policies switched on, ECR repositories and the IAM roles. Copy `terraform.tfvars.example` and fill in your values. On EKS, install the chart with `--set storage.storageClass=gp2`.
 
 ## What it doesn't do
 
