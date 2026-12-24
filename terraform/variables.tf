@@ -1,7 +1,3 @@
-# -----------------------------------------------------------------------------
-# variables.tf - Input variables for the ModelGuard EKS deployment
-# -----------------------------------------------------------------------------
-
 variable "region" {
   description = "AWS region for all resources"
   type        = string
@@ -17,7 +13,7 @@ variable "cluster_name" {
 variable "cluster_version" {
   description = "Kubernetes version for the EKS cluster"
   type        = string
-  default     = "1.31"
+  default     = "1.36"
 }
 
 variable "node_instance_type" {

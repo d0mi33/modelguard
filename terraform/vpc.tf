@@ -1,15 +1,7 @@
-# -----------------------------------------------------------------------------
-# vpc.tf - VPC, subnets, gateways, and route tables for EKS
-# -----------------------------------------------------------------------------
-# Two AZs keep the cluster HA without over-provisioning NAT gateways.
-# A single NAT gateway (in the first public subnet) keeps costs low for
-# dev/staging; production should add a second NAT in the other AZ.
-# -----------------------------------------------------------------------------
-
 data "aws_availability_zones" "available" {
   state = "available"
 
-  # Exclude local zones which don't support all services
+  # no local zones, they lack half the services
   filter {
     name   = "opt-in-status"
     values = ["opt-in-not-required"]
@@ -23,8 +15,6 @@ locals {
   private_subnets = ["10.0.3.0/24", "10.0.4.0/24"]
 }
 
-# --- VPC ---
-
 resource "aws_vpc" "this" {
   cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
@@ -35,8 +25,6 @@ resource "aws_vpc" "this" {
   }
 }
 
-# --- Internet Gateway ---
-
 resource "aws_internet_gateway" "this" {
   vpc_id = aws_vpc.this.id
 
@@ -44,8 +32,6 @@ resource "aws_internet_gateway" "this" {
     Name = "${var.cluster_name}-igw"
   }
 }
-
-# --- Public Subnets ---
 
 resource "aws_subnet" "public" {
   count = length(local.public_subnets)
@@ -56,14 +42,11 @@ resource "aws_subnet" "public" {
   map_public_ip_on_launch = true
 
   tags = {
-    Name = "${var.cluster_name}-public-${local.azs[count.index]}"
-    # Required for EKS to discover subnets for external load balancers
+    Name                                        = "${var.cluster_name}-public-${local.azs[count.index]}"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
     "kubernetes.io/role/elb"                    = "1"
   }
 }
-
-# --- Private Subnets ---
 
 resource "aws_subnet" "private" {
   count = length(local.private_subnets)
@@ -73,14 +56,11 @@ resource "aws_subnet" "private" {
   availability_zone = local.azs[count.index]
 
   tags = {
-    Name = "${var.cluster_name}-private-${local.azs[count.index]}"
-    # Required for EKS to discover subnets for internal load balancers
+    Name                                        = "${var.cluster_name}-private-${local.azs[count.index]}"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
     "kubernetes.io/role/internal-elb"           = "1"
   }
 }
-
-# --- NAT Gateway (single, cost-optimised) ---
 
 resource "aws_eip" "nat" {
   domain = "vpc"
@@ -90,6 +70,7 @@ resource "aws_eip" "nat" {
   }
 }
 
+# One is enough for a test cluster. If its zone goes down, the nodes are offline.
 resource "aws_nat_gateway" "this" {
   allocation_id = aws_eip.nat.id
   subnet_id     = aws_subnet.public[0].id
@@ -100,8 +81,6 @@ resource "aws_nat_gateway" "this" {
 
   depends_on = [aws_internet_gateway.this]
 }
-
-# --- Route Tables ---
 
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.this.id
