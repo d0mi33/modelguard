@@ -50,7 +50,8 @@ def test_attacks_only_fail_a_model_when_there_is_a_limit():
 
 
 def test_failed_attack_run_is_not_a_pass():
-    assert verdict(scan("clean"), {"error": "wrong architecture"}) == "INCOMPLETE"
+    failed = report(scan("clean"), {"error": "it said `![x](http://evil)`"})
+    assert failed[1:3] == ("INCOMPLETE", "the attacks failed, `it said '![x](http://evil)'`")
 
 
 def test_summary_names_the_scanners_and_the_call():
@@ -68,13 +69,20 @@ def test_a_warning_names_what_the_file_calls():
 
 def test_why_a_file_was_not_read_is_in_the_summary():
     unread = {"verdict": "incomplete", "scanners": {}, "error": "this is a Git LFS pointer"}
-    assert report(unread)[1:3] == ("INCOMPLETE", "the file could not be scanned, this is a Git LFS pointer")
+    assert report(unread)[1:3] == ("INCOMPLETE", "the file could not be scanned, `this is a Git LFS pointer`")
 
 
 def test_report_shows_where_a_scanner_was_overruled():
     file_scan = scan("warning", ["__main__.Net"])
     file_scan["scanners"]["modelaudit"]["said"] = "malicious"
-    assert "| modelaudit | warning (it said malicious) | `__main__.Net` |" in report(file_scan)[0]
+    assert "| modelaudit | warning (it said malicious) | `__main__.Net` " in report(file_scan)[0]
+
+
+def test_tables_line_up():
+    tables = [part for part in report(scan("malicious", ["posix.system"]))[0].split("\n\n") if part[0] == "|"]
+    assert len(tables) == 3
+    for table in tables:
+        assert len({tuple(i for i, c in enumerate(line) if c == "|") for line in table.splitlines()}) == 1
 
 
 def test_payload_text_stays_inside_code_ticks():

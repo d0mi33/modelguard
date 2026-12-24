@@ -35,29 +35,31 @@ def generate_report(
         summary = findings[0]["finding"] if findings else "nothing found"
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [
-        "# ModelGuard report",
-        "",
-        "| | |",
-        "|---|---|",
-        f"| Verdict | **{verdict}** |",
-        f"| Model | {_code(scan['model_name'])} |",
-        f"| SHA-256 | {_code(scan['sha256'])} |",
-        f"| Scan | {_code(scan['scan_id'])} |",
-        f"| Date | {now} |",
-        "",
+    about = [
+        ("Verdict", f"**{verdict}**"),
+        ("Model", _code(scan["model_name"])),
+        ("SHA-256", _code(scan["sha256"])),
+        ("Scan", _code(scan["scan_id"])),
+        ("Date", now),
     ]
+    parts = ["# ModelGuard report", _table(("", ""), *about)]
     if findings:
-        lines += ["## Findings", "", "| Severity | Finding | MITRE ATLAS |", "|---|---|---|"]
-        lines += [
-            f"| {f['severity']} | {f['finding']} | {f['atlas_id']} {f['atlas_technique']} |" for f in findings
-        ]
-        lines.append("")
+        rows = [(f["severity"], f["finding"], f"{f['atlas_id']} {f['atlas_technique']}") for f in findings]
+        parts += ["## Findings", _table(("Severity", "Finding", "MITRE ATLAS"), *rows)]
     if gaps:
-        lines += ["## Not checked", ""] + [f"- {g}" for g in gaps] + [""]
-    lines += ["## What ran", "", "| Check | Result | Detail |", "|---|---|---|"]
-    lines += [f"| {check} | {result} | {detail} |" for check, result, detail in ran]
-    return "\n".join(lines) + "\n", verdict, summary, findings
+        parts += ["## Not checked", "\n".join(f"- {gap}" for gap in gaps)]
+    parts += ["## What ran", _table(("Check", "Result", "Detail"), *ran)]
+    return "\n\n".join(parts) + "\n", verdict, summary, findings
+
+
+def _table(header: tuple[str, ...], *rows: tuple[str, ...]) -> str:
+    """Markdown that lines up in a terminal as well."""
+    widths = [max(map(len, column)) for column in zip(header, *rows, strict=True)]
+    lines = [
+        " | ".join(cell.ljust(n) for cell, n in zip(row, widths, strict=True))
+        for row in (header, ["-" * n for n in widths], *rows)
+    ]
+    return "\n".join(f"| {line} |" for line in lines)
 
 
 def _check_file(result: dict | None, findings: list, gaps: list, ran: list) -> None:
@@ -65,7 +67,7 @@ def _check_file(result: dict | None, findings: list, gaps: list, ran: list) -> N
         gaps.append("the file was not scanned")
         return
     if "error" in result:
-        gaps.append(f"the file could not be scanned, {result['error']}")
+        gaps.append(f"the file could not be scanned, {_code(result['error'])}")
         return
 
     for name, r in result["scanners"].items():
@@ -104,7 +106,7 @@ def _check_attacks(result: dict | None, config: dict, findings: list, gaps: list
         ran.append(("attacks", "not run", "no data file, or switched off"))
         return
     if "error" in result:
-        gaps.append(f"the attacks failed, {result['error']}")
+        gaps.append(f"the attacks failed, {_code(result['error'])}")
         return
 
     limit = config["max_evasion"]
@@ -131,6 +133,6 @@ def _finding(kind: str, severity: str, text: str) -> dict:
 
 
 def _code(text: str) -> str:
-    """Scanner output quotes the model file, so keep it from breaking out into the report's markdown."""
+    """What the jobs say can quote the model file, so keep it from breaking out into the report's markdown."""
     text = " ".join(str(text).replace("`", "'").replace("|", "/").split())
     return f"`{text[:120]}`"
