@@ -1,4 +1,4 @@
 picklescan==1.0.5
 modelscan==0.8.8
 fickling==0.1.13
-modelaudit==0.3.2
+modelaudit[onnx]==0.3.2

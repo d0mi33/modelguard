@@ -1,172 +1,219 @@
+"""Run four open source scanners on one model file and combine their answers."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
-ENV = {**os.environ, "PROMPTFOO_DISABLE_TELEMETRY": "1", "NO_ANALYTICS": "1", "DO_NOT_TRACK": "1"}
+ENV = {
+    **os.environ,
+    "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
+    "PROMPTFOO_DISABLE_TELEMETRY": "1",
+    "NO_ANALYTICS": "1",
+    "DO_NOT_TRACK": "1",
+}
+TIMEOUT = 300
+MAX_PICKLE = 64 * 1024 * 1024
+UNREADABLE = {"S901", "S902", "S903", "S904", "S999"}  # modelaudit: damaged, mislabelled or too big
 
 
-def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=cwd, env=ENV, capture_output=True, text=True, timeout=timeout)
+def _run(*cmd) -> subprocess.CompletedProcess:
+    return subprocess.run([str(c) for c in cmd], env=ENV, capture_output=True, text=True, timeout=TIMEOUT)
 
 
-def parse_picklescan(stdout: str, returncode: int) -> dict:
-    def num(label):
-        m = re.search(rf"{label}:\s*(\d+)", stdout)
-        return int(m.group(1)) if m else None
+def picklescan(path: Path, tmp: Path) -> dict:
+    proc = _run("picklescan", "-g", "-p", path)
+    return parse_picklescan(proc.stdout + proc.stderr, proc.returncode)
 
-    infected = num("Infected files")
-    dangerous = num("Dangerous globals")
-    suspicious = num("Suspicious globals")
-    findings = re.findall(r"dangerous import '([^']+)'", stdout)
-    if infected is None:
-        verdict = "error"
-    elif dangerous:
+
+def parse_picklescan(text: str, code: int) -> dict:
+    dangerous = re.findall(r"^  \* (\S+) - dangerous", text, re.M)
+    suspicious = re.findall(r"^  \* (\S+) - suspicious", text, re.M)
+    if dangerous:
+        return {"verdict": "malicious", "findings": dangerous}
+    if code != 0 or "SCAN SUMMARY" not in text:
+        return {"verdict": "error", "findings": [_last_line(text)]}
+    if "could not parse" in text:
+        return {"verdict": "not scanned", "findings": []}
+    return {"verdict": "warning" if suspicious else "clean", "findings": suspicious}
+
+
+def modelscan(path: Path, tmp: Path) -> dict:
+    out = tmp / "modelscan.json"
+    proc = _run("modelscan", "scan", "-p", path, "-r", "json", "-o", out)
+    if not out.exists():
+        return {"verdict": "error", "findings": [_last_line(proc.stderr or proc.stdout)]}
+    return parse_modelscan(json.loads(out.read_text()))
+
+
+def parse_modelscan(report: dict) -> dict:
+    severity = report["summary"]["total_issues_by_severity"]
+    findings = [f"{i['module']}.{i['operator']}" for i in report["issues"]]
+    if severity.get("CRITICAL") or severity.get("HIGH"):
         verdict = "malicious"
-    elif suspicious:
+    elif report["errors"]:
+        verdict, findings = "error", [e["description"] for e in report["errors"]]
+    elif severity.get("MEDIUM") or severity.get("LOW"):
         verdict = "warning"
-    else:
+    elif report["summary"]["scanned"]["total_scanned"]:
         verdict = "clean"
-    return {"verdict": verdict, "dangerous_globals": dangerous, "suspicious_globals": suspicious,
-            "findings": findings, "exit_code": returncode}
-
-
-def parse_modelscan(stdout: str, returncode: int) -> dict:
-    try:
-        report = json.loads(stdout)
-    except json.JSONDecodeError:
-        return {"verdict": "error", "raw": stdout[:500], "exit_code": returncode}
-
-    sev = report.get("summary", {}).get("total_issues_by_severity", {})
-    scanned = report.get("summary", {}).get("scanned", {}).get("total_scanned", 0)
-    if sev.get("CRITICAL", 0) or sev.get("HIGH", 0):
-        verdict = "malicious"
-    elif sev.get("MEDIUM", 0) or sev.get("LOW", 0):
-        verdict = "warning"
-    elif scanned == 0:
+    else:
         verdict = "not scanned"
-    else:
-        verdict = "clean"
-    findings = [f"{i.get('severity')}: {i.get('module')}.{i.get('operator')}"
-                for i in report.get("issues", [])]
-    return {"verdict": verdict, "issues_by_severity": sev, "files_scanned": scanned,
-            "findings": findings, "exit_code": returncode}
+    return {"verdict": verdict, "findings": findings}
 
 
-def parse_fickling(stdout: str, returncode: int) -> dict:
-    if "No pickle files detected" in stdout:
-        return {"verdict": "not scanned", "exit_code": returncode}
-    malicious = "severity: HIGH" in stdout.lower() or "dangerous" in stdout.lower()
+def fickling(path: Path, tmp: Path) -> dict:
+    reports = []
+    for i, member in enumerate(_pickles(path, tmp)):
+        out = tmp / f"fickling-{i}.json"
+        _run("fickling", "--check-safety", "--json-output", out, member)
+        if out.exists():
+            reports += _documents(out.read_text())
+    return parse_fickling(reports)
+
+
+def parse_fickling(reports: list[dict]) -> dict:
+    # No report means fickling can't read the format. The other three still have to.
+    if not reports:
+        return {"verdict": "not scanned", "findings": []}
+    bad = [r for r in reports if r["severity"].endswith("OVERTLY_MALICIOUS")]
+    if bad:
+        details = [r["detailed_results"].get("AnalysisResult", {}) for r in bad]
+        return {
+            "verdict": "malicious",
+            "findings": [d["OvertlyBadEval"] for d in details if "OvertlyBadEval" in d],
+        }
+    # Every ordinary PyTorch checkpoint gets LIKELY_UNSAFE here, so on its own it says nothing.
+    if any(r["severity"] != "LIKELY_SAFE" for r in reports):
+        return {"verdict": "unsure", "findings": []}
+    return {"verdict": "clean", "findings": []}
+
+
+def _documents(text: str) -> list[dict]:
+    """Old checkpoints are several pickles in a row, and fickling writes one JSON report for each."""
+    decoder, docs, pos = json.JSONDecoder(), [], 0
+    text = text.strip()
+    while pos < len(text):
+        doc, pos = decoder.raw_decode(text, pos)
+        docs.append(doc)
+    return docs
+
+
+def _pickles(path: Path, tmp: Path) -> list[Path]:
+    """torch.save writes a zip with the pickle inside, fickling only takes the bare pickle."""
+    with path.open("rb") as f:
+        if f.read(4) != b"PK\x03\x04":  # the same check torch.load does
+            return [path]
+    members = []
+    with zipfile.ZipFile(path) as archive:
+        for i, info in enumerate(m for m in archive.infolist() if m.filename.endswith(".pkl")):
+            if info.file_size > MAX_PICKLE:
+                raise ValueError(f"{info.filename} is {info.file_size} bytes, too big for a checkpoint index")
+            member = tmp / f"member-{i}.pkl"
+            member.write_bytes(archive.read(info))
+            members.append(member)
+    return members
+
+
+def modelaudit(path: Path, tmp: Path) -> dict:
+    out = tmp / "modelaudit.json"
+    proc = _run("modelaudit", "scan", path, "--format", "json", "--output", out, "--no-cache", "--no-triage")
+    if not out.exists():
+        return {"verdict": "error", "findings": [_last_line(proc.stderr or proc.stdout)]}
+    return parse_modelaudit(json.loads(out.read_text()), proc.returncode)
+
+
+def parse_modelaudit(report: dict, code: int) -> dict:
+    malicious, broken, warnings = [], [], []
+    for issue in report["issues"]:
+        if issue["severity"] not in ("critical", "warning"):
+            continue
+        if issue.get("rule_code") in UNREADABLE:
+            broken.append(issue["message"])
+        elif issue["severity"] == "critical":
+            malicious.append(issue["message"])
+        # A known safe type like _rebuild_tensor_v2, flagged only because torch isn't installed here.
+        elif not (issue.get("details") or {}).get("source_backed_import_initialization_untrusted"):
+            warnings.append(issue["message"])
     if malicious:
-        verdict = "malicious"
-    elif "suspicious" in stdout.lower() or "warning" in stdout.lower():
-        verdict = "warning"
-    elif returncode == 0:
-        verdict = "clean"
-    else:
-        verdict = "error"
-    return {"verdict": verdict, "raw": stdout[:1000], "exit_code": returncode}
+        return {"verdict": "malicious", "findings": malicious}
+    if broken or code == 2:
+        return {"verdict": "error", "findings": broken or ["scan was incomplete"]}
+    if warnings:
+        return {"verdict": "warning", "findings": warnings}
+    # pytorch_binary is the fallback for bytes it doesn't recognise.
+    understood = set(report["scanner_names"]) - {"pytorch_binary"}
+    return {"verdict": "clean" if understood else "not scanned", "findings": []}
 
 
-def parse_modelaudit(stdout: str, returncode: int) -> dict:
-    try:
-        report = json.loads(stdout)
-    except json.JSONDecodeError:
-        return {"verdict": "error", "raw": stdout[:500], "exit_code": returncode}
-
-    findings = report if isinstance(report, list) else report.get("results", [])
-    severities = [f.get("severity", "").upper() for f in findings if isinstance(f, dict)]
-    if "CRITICAL" in severities or "HIGH" in severities:
-        verdict = "malicious"
-    elif "MEDIUM" in severities or "WARNING" in severities:
-        verdict = "warning"
-    elif not findings:
-        verdict = "clean"
-    else:
-        verdict = "warning"
-    summary = [f"{f.get('severity', '?')}: {f.get('message', str(f))[:90]}"
-               for f in findings if isinstance(f, dict)]
-    return {"verdict": verdict, "findings": summary, "exit_code": returncode}
+def _last_line(text: str) -> str:
+    lines = text.strip().splitlines()
+    return lines[-1][:200] if lines else "no output"
 
 
 SCANNERS = {
-    "picklescan": {
-        "cmd": lambda path: ["picklescan", "-p", str(path)],
-        "parser": parse_picklescan,
-    },
-    "modelscan": {
-        "cmd": lambda path: ["modelscan", "scan", "-p", str(path), "-r", "json"],
-        "parser": parse_modelscan,
-    },
-    "fickling": {
-        "cmd": lambda path: ["fickling", "--scan", str(path)],
-        "parser": parse_fickling,
-    },
-    "modelaudit": {
-        "cmd": lambda path: ["modelaudit", str(path), "--json"],
-        "parser": parse_modelaudit,
-    },
+    "picklescan": picklescan,
+    "modelscan": modelscan,
+    "fickling": fickling,
+    "modelaudit": modelaudit,
 }
 
 
-def scan_file(model_path: Path) -> dict:
+def overall(results: dict) -> str:
+    verdicts = {r["verdict"] for r in results.values()}
+    if "malicious" in verdicts:
+        return "malicious"
+    if "error" in verdicts:
+        return "incomplete"
+    if "warning" in verdicts:
+        return "warning"
+    return "clean" if "clean" in verdicts else "not scanned"
 
+
+def scan_file(path: Path) -> dict:
     results = {}
-    overall_verdict = "clean"
-
-    for name, spec in SCANNERS.items():
-        try:
-            cmd = spec["cmd"](model_path)
-            proc = _run(cmd, timeout=300)
-            result = spec["parser"](proc.stdout, proc.returncode)
-        except FileNotFoundError:
-            result = {"verdict": "not installed", "findings": []}
-        except subprocess.TimeoutExpired:
-            result = {"verdict": "timeout", "findings": []}
-        except Exception as e:
-            result = {"verdict": "error", "error": str(e)}
-
-        results[name] = result
-
-        # Escalate overall verdict
-        v = result.get("verdict", "error")
-        if v == "malicious":
-            overall_verdict = "malicious"
-        elif v == "warning" and overall_verdict == "clean":
-            overall_verdict = "warning"
-
-    return {"verdict": overall_verdict, "scanners": results}
+    for name, scanner in SCANNERS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                results[name] = scanner(path, Path(tmp))
+            except Exception as e:  # missing, crashed or timed out: never count that as clean
+                results[name] = {"verdict": "error", "findings": [str(e)[:200]]}
+    with path.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return {"model": path.name, "sha256": digest, "verdict": overall(results), "scanners": results}
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ModelGuard file scanner")
-    parser.add_argument("--model", required=True, help="Path to model file")
-    parser.add_argument("--output", required=True, help="Path to write results JSON")
-    parser.add_argument("--config", default="{}", help="JSON config string")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument("--output", type=Path, help="where to write the result as JSON")
+    parser.add_argument("--exit-code", action="store_true", help="exit 1 if the model should not be deployed")
     args = parser.parse_args()
 
-    model_path = Path(args.model)
-    if not model_path.exists():
-        print(f"Error: model file not found: {model_path}", file=sys.stderr)
+    if not args.model.is_file():
+        sys.exit(f"no such file: {args.model}")
+
+    result = scan_file(args.model)
+    for name, r in result["scanners"].items():
+        print(f"{name:<12}{r['verdict']:<13}{'; '.join(r['findings'])[:120]}")
+    print(f"{'overall':<12}{result['verdict']}")
+
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        partial = args.output.with_suffix(".tmp")
+        partial.write_text(json.dumps(result, indent=2))
+        partial.replace(args.output)
+
+    if args.exit_code and result["verdict"] not in ("clean", "warning"):
         sys.exit(1)
-
-    print(f"Scanning {model_path.name}...")
-    result = scan_file(model_path)
-
-    output = {"files": {model_path.name: result}}
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(output, indent=2))
-    print(f"Results written to {out_path}")
-    print(f"Verdict: {result['verdict']}")
-
-    sys.exit(0 if result["verdict"] != "malicious" else 1)
 
 
 if __name__ == "__main__":
