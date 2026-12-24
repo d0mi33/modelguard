@@ -1,9 +1,10 @@
-"""ModelGuard API server."""
+"""ModelGuard API: takes a model, starts the checks, keeps the verdict."""
+
 from __future__ import annotations
 
 import json
 import logging
-import os
+import re
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -11,219 +12,175 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
+from pydantic import ValidationError
 
-from .jobs import STORAGE_DIR, create_scanner_job, create_tester_job, get_job_status
+from . import jobs
 from .models import HealthResponse, ScanConfig, ScanResponse, ScanResult, ScanStatus
 from .report import generate_report
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("modelguard.api")
 
-VERSION = "0.1.0"
-MAX_UPLOAD = 500 * 1024 * 1024  # 500 MB
+VERSION = "0.2.0"
+MAX_UPLOAD = 500 * 1024 * 1024
+STATUS = {"PASS": ScanStatus.PASSED, "WARN": ScanStatus.PASSED, "FAIL": ScanStatus.FAILED}
 
-app = FastAPI(
-    title="ModelGuard",
-    description="ML model security scanning pipeline",
-    version=VERSION,
-)
-
-_scans: dict[str, dict] = {}
+app = FastAPI(title="ModelGuard", description="ML model security scanning pipeline", version=VERSION)
 
 
 @app.post("/scan", response_model=ScanResponse)
-async def start_scan(
-    model: UploadFile = File(..., description="Model file to scan (.pt, .pkl, .safetensors, .onnx)"),
-    data: UploadFile | None = File(None, description="Test data file (CSV or NPZ) for adversarial tests"),
+def start_scan(
+    model: UploadFile = File(..., description="Model file (.pt, .pkl, .safetensors, .onnx)"),
+    data: UploadFile | None = File(None, description="NPZ with X_train, y_train, X_test, y_test"),
     config: str = Form("{}"),
 ):
-
     try:
-        scan_config = ScanConfig(**json.loads(config))
-    except (json.JSONDecodeError, ValueError) as e:
-        raise HTTPException(400, f"Invalid config: {e}")
+        options = ScanConfig.model_validate_json(config)
+    except ValidationError as e:
+        raise HTTPException(
+            400, e.errors(include_url=False, include_context=False, include_input=False)
+        ) from None
+    for upload in (model, data):
+        if upload and (upload.size or 0) > MAX_UPLOAD:
+            raise HTTPException(413, f"{upload.filename} is over the {MAX_UPLOAD >> 20} MB limit")
 
     scan_id = uuid.uuid4().hex[:12]
-    scan_dir = STORAGE_DIR / scan_id
-    scan_dir.mkdir(parents=True, exist_ok=True)
-    results_dir = STORAGE_DIR / "results" / scan_id
-    results_dir.mkdir(parents=True, exist_ok=True)
-
-    # Sanitize filename to prevent path traversal
-    safe_name = Path(model.filename).name
-    if not safe_name or safe_name.startswith("."):
-        safe_name = f"{scan_id}.bin"
-    model_path = scan_dir / safe_name
-    with model_path.open("wb") as f:
-        shutil.copyfileobj(model.file, f)
-    fsize = model_path.stat().st_size
-    if fsize > MAX_UPLOAD:
-        model_path.unlink()
-        raise HTTPException(413, f"Model file too large ({fsize} bytes, max {MAX_UPLOAD})")
-    logger.info("Scan %s: saved model to %s (%d bytes)", scan_id, model_path, fsize)
-
-    # Save test data if provided
-    data_path = None
-    if data:
-        data_name = Path(data.filename).name
-        if not data_name or data_name.startswith("."):
-            data_name = f"{scan_id}_data.bin"
-        data_path = scan_dir / data_name
-        with data_path.open("wb") as f:
-            shutil.copyfileobj(data.file, f)
-
-    now = datetime.now(timezone.utc)
-    scan_record = {
+    # model and data get their own folders, so one can't overwrite the other
+    model_file = _store(scan_id, "model", model)
+    data_file = _store(scan_id, "data", data) if data else None
+    scan = {
         "scan_id": scan_id,
         "status": ScanStatus.QUEUED,
-        "created_at": now,
-        "model_name": safe_name,
-        "model_path": str(model_path),
-        "data_path": str(data_path) if data_path else None,
-        "config": scan_config,
-        "jobs": {},
-        "file_scan": None,
-        "adversarial": None,
-        "membership": None,
-        "verdict": None,
-        "report": None,
+        "created_at": _now(),
+        "model_name": Path(model_file).name,
+        "config": options.model_dump(),
+        "jobs": [],
+        "results": {},
     }
+    _save(scan)
 
-    # Launch scanner job
-    if scan_config.run_file_scan:
-        job_name = create_scanner_job(scan_id, str(model_path), scan_config.model_dump())
-        scan_record["jobs"]["scanner"] = job_name
-        scan_record["status"] = ScanStatus.SCANNING
+    try:
+        if options.run_file_scan:
+            scan["jobs"].append("scan")
+            jobs.start("scan", scan_id, {"--model": model_file})
+        if options.run_adversarial and data_file:
+            settings = options.model_dump_json(exclude={"run_file_scan", "run_adversarial"})
+            scan["jobs"].append("test")
+            jobs.start("test", scan_id, {"--model": model_file, "--data": data_file}, "--config", settings)
+    finally:
+        # Nobody looks for results while a scan is queued, so this has to come last.
+        scan["status"] = ScanStatus.SCANNING
+        _save(scan)
 
-    # Launch tester job
-    if scan_config.run_adversarial and data_path:
-        job_name = create_tester_job(scan_id, str(model_path), str(data_path), scan_config.model_dump())
-        scan_record["jobs"]["tester"] = job_name
-        if scan_record["status"] == ScanStatus.QUEUED:
-            scan_record["status"] = ScanStatus.TESTING
-
-    _scans[scan_id] = scan_record
-    logger.info("Scan %s: queued with status %s", scan_id, scan_record["status"])
-
-    return ScanResponse(
-        scan_id=scan_id,
-        status=scan_record["status"],
-        created_at=now,
-        model_name=safe_name,
-        config=scan_config,
-    )
+    logger.info("scan %s: %s", scan_id, scan["model_name"])
+    return scan
 
 
 @app.get("/scan/{scan_id}", response_model=ScanResult)
-async def get_scan(scan_id: str):
-
-    if scan_id not in _scans:
-        raise HTTPException(404, f"Scan {scan_id} not found")
-
-    scan = _scans[scan_id]
-    _refresh_scan(scan)
-
-    return ScanResult(
-        scan_id=scan["scan_id"],
-        status=scan["status"],
-        created_at=scan["created_at"],
-        completed_at=scan.get("completed_at"),
-        model_name=scan["model_name"],
-        file_scan=scan["file_scan"],
-        adversarial=scan["adversarial"],
-        membership=scan["membership"],
-        verdict=scan["verdict"],
-        findings_count=len(scan.get("findings", [])),
-        atlas_ids=scan.get("atlas_ids", []),
-    )
+def get_scan(scan_id: str):
+    scan = _load(scan_id)
+    test = scan["results"].get("test") or {}
+    findings = scan.get("findings", [])
+    return {
+        **scan,
+        "file_scan": scan["results"].get("scan"),
+        "adversarial": test.get("adversarial") or ({"error": test["error"]} if "error" in test else None),
+        "membership": test.get("membership"),
+        "findings_count": len(findings),
+        "atlas_ids": sorted({f["atlas_id"] for f in findings}),
+    }
 
 
 @app.get("/scan/{scan_id}/report", response_class=PlainTextResponse)
-async def get_report(scan_id: str):
-
-    if scan_id not in _scans:
-        raise HTTPException(404, f"Scan {scan_id} not found")
-
-    scan = _scans[scan_id]
-    _refresh_scan(scan)
-
-    if scan["status"] not in (ScanStatus.PASSED, ScanStatus.FAILED):
-        raise HTTPException(409, f"Scan is still {scan['status'].value}")
-
-    if not scan.get("report"):
-        raise HTTPException(500, "Report not generated")
-
+def get_report(scan_id: str):
+    scan = _load(scan_id)
+    if "report" not in scan:
+        raise HTTPException(409, f"scan is still {scan['status']}")
     return PlainTextResponse(scan["report"], media_type="text/markdown")
 
 
 @app.get("/scans")
-async def list_scans(limit: int = 20):
-
-    scans = sorted(_scans.values(), key=lambda s: s["created_at"], reverse=True)[:limit]
+def list_scans(limit: int = 20):
+    records = sorted(jobs.STORAGE_DIR.glob("*/record.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    keys = ("scan_id", "status", "model_name", "created_at", "verdict")
     return [
-        {"scan_id": s["scan_id"], "status": s["status"].value, "model_name": s["model_name"],
-         "created_at": s["created_at"].isoformat(), "verdict": s.get("verdict")}
-        for s in scans
+        {k: scan.get(k) for k in keys} for scan in (_load(p.parent.name) for p in records[: min(limit, 100)])
     ]
 
 
 @app.get("/health", response_model=HealthResponse)
-async def health():
-
-    active = sum(1 for s in _scans.values() if s["status"] in (ScanStatus.QUEUED, ScanStatus.SCANNING, ScanStatus.TESTING))
-    return HealthResponse(status="ok", version=VERSION, scans_total=len(_scans), scans_active=active)
+def health():
+    return HealthResponse(version=VERSION)
 
 
-def _refresh_scan(scan: dict) -> None:
+def _store(scan_id: str, folder: str, upload: UploadFile) -> str:
+    """Save an upload and return its path inside the scan's input folder."""
+    name = re.sub(r"[^\w.-]", "_", Path(upload.filename or "").name).lstrip(".-")[-100:] or "upload.bin"
+    path = jobs.STORAGE_DIR / scan_id / "input" / folder / name
+    path.parent.mkdir(parents=True)
+    with path.open("wb") as f:
+        shutil.copyfileobj(upload.file, f)
+    return f"{folder}/{name}"
 
-    if scan["status"] in (ScanStatus.PASSED, ScanStatus.FAILED, ScanStatus.ERROR):
+
+def _record(scan_id: str) -> Path:
+    return jobs.STORAGE_DIR / scan_id / "record.json"
+
+
+def _save(scan: dict) -> None:
+    path = _record(scan["scan_id"])
+    partial = path.with_suffix(f".{uuid.uuid4().hex}")
+    partial.write_text(json.dumps(scan))
+    partial.replace(path)
+
+
+def _load(scan_id: str) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{12}", scan_id) or not _record(scan_id).exists():
+        raise HTTPException(404, f"scan {scan_id} not found")
+    scan = json.loads(_record(scan_id).read_text())
+    if scan["status"] in (ScanStatus.SCANNING, ScanStatus.TESTING):
+        _refresh(scan)
+    return scan
+
+
+def _refresh(scan: dict) -> None:
+    """Collect whatever the jobs have finished, and write the report once nothing is left to wait for."""
+    for kind in scan["jobs"]:
+        if kind in scan["results"]:
+            continue
+        state = jobs.state(
+            kind, scan["scan_id"]
+        )  # before looking for the file, or a job could finish in between
+        result = jobs.STORAGE_DIR / scan["scan_id"] / kind / "result.json"
+        if result.exists():
+            scan["results"][kind] = json.loads(result.read_text())
+        elif state == "failed":
+            scan["results"][kind] = {"error": f"the {kind} job left no result"}
+
+    waiting = set(scan["jobs"]) - set(scan["results"])
+    if waiting:
+        scan["status"] = ScanStatus.SCANNING if "scan" in waiting else ScanStatus.TESTING
+        _save(scan)
         return
 
-    results_dir = STORAGE_DIR / "results" / scan["scan_id"]
-    all_done = True
+    file_scan, test = scan["results"].get("scan"), scan["results"].get("test")
+    adversarial = test if test and "error" in test else (test or {}).get("adversarial")
+    report, verdict, summary, findings = generate_report(
+        scan["scan_id"], scan["model_name"], file_scan, adversarial, (test or {}).get("membership")
+    )
+    scan.update(
+        report=report,
+        verdict=verdict,
+        summary=summary,
+        findings=findings,
+        sha256=(file_scan or {}).get("sha256"),
+        status=STATUS.get(verdict, ScanStatus.ERROR),
+        completed_at=_now(),
+    )
+    _save(scan)
+    shutil.rmtree(jobs.STORAGE_DIR / scan["scan_id"] / "input", ignore_errors=True)
+    logger.info("scan %s: %s, %s", scan["scan_id"], verdict, summary)
 
-    # Check scanner job
-    if "scanner" in scan["jobs"] and scan["file_scan"] is None:
-        status = get_job_status(scan["jobs"]["scanner"])
-        if status == "succeeded":
-            scan_file = results_dir / "scan.json"
-            if scan_file.exists():
-                scan["file_scan"] = json.loads(scan_file.read_text())
-        elif status == "failed":
-            scan["file_scan"] = {"error": "Scanner job failed"}
-        else:
-            all_done = False
 
-    # Check tester job
-    if "tester" in scan["jobs"] and scan["adversarial"] is None:
-        status = get_job_status(scan["jobs"]["tester"])
-        if status == "succeeded":
-            test_file = results_dir / "test.json"
-            if test_file.exists():
-                data = json.loads(test_file.read_text())
-                scan["adversarial"] = data.get("adversarial")
-                scan["membership"] = data.get("membership")
-        elif status == "failed":
-            scan["adversarial"] = {"error": "Tester job failed"}
-        else:
-            all_done = False
-
-    if all_done and scan["status"] not in (ScanStatus.PASSED, ScanStatus.FAILED, ScanStatus.ERROR):
-        # Generate report
-        try:
-            report_text, verdict, findings, atlas_ids = generate_report(
-                scan["scan_id"], scan["model_name"],
-                scan["file_scan"], scan["adversarial"], scan["membership"],
-            )
-            scan["report"] = report_text
-            scan["verdict"] = verdict
-            scan["findings"] = findings
-            scan["atlas_ids"] = atlas_ids
-            scan["status"] = ScanStatus.PASSED if verdict == "PASS" else ScanStatus.FAILED
-            scan["completed_at"] = datetime.now(timezone.utc)
-            logger.info("Scan %s: completed with verdict %s (%d findings)",
-                        scan["scan_id"], verdict, len(findings))
-        except Exception as e:
-            logger.exception("Report generation failed for scan %s", scan["scan_id"])
-            scan["status"] = ScanStatus.ERROR
-            scan["verdict"] = "ERROR"
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()

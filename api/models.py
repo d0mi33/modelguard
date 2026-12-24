@@ -1,28 +1,26 @@
-
 from __future__ import annotations
 
-import enum
 from datetime import datetime
+from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ScanConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a typo here should not quietly switch a check off
 
-    model_format: str = Field("pytorch", description="Model format: pytorch, safetensors, pickle, onnx")
-    run_file_scan: bool = Field(True, description="Run supply chain file scanners")
-    run_adversarial: bool = Field(True, description="Run adversarial robustness tests")
-    run_membership: bool = Field(False, description="Run membership inference tests")
-    threat_model: dict | None = Field(None, description="Custom threat model for adversarial tests")
-    n_evasion_targets: int = Field(50, ge=10, le=500, description="Number of targets for evasion test")
-    blackbox_budget: int = Field(50, ge=10, le=500, description="Query budget for black-box attack")
+    run_file_scan: bool = Field(True, description="Run the four file scanners")
+    run_adversarial: bool = Field(True, description="Attack the model, needs a data file")
+    run_membership: bool = Field(True, description="Also test for training data leaks")
+    n_evasion_targets: int = Field(50, ge=10, le=500, description="Samples to attack")
+    blackbox_budget: int = Field(50, ge=10, le=500, description="Queries per sample for the black-box attack")
+    eps: float = Field(0.1, gt=0, le=3, description="How far a feature may move, in standard deviations")
 
 
-class ScanStatus(str, enum.Enum):
+class ScanStatus(StrEnum):
     QUEUED = "queued"
     SCANNING = "scanning"
     TESTING = "testing"
-    REPORTING = "reporting"
     PASSED = "passed"
     FAILED = "failed"
     ERROR = "error"
@@ -42,10 +40,12 @@ class ScanResult(BaseModel):
     created_at: datetime
     completed_at: datetime | None = None
     model_name: str
+    sha256: str | None = None
+    verdict: str | None = None
+    summary: str | None = None
     file_scan: dict | None = None
     adversarial: dict | None = None
     membership: dict | None = None
-    verdict: str | None = None
     findings_count: int = 0
     atlas_ids: list[str] = []
 
@@ -53,5 +53,3 @@ class ScanResult(BaseModel):
 class HealthResponse(BaseModel):
     status: str = "ok"
     version: str
-    scans_total: int
-    scans_active: int

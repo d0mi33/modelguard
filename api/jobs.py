@@ -1,3 +1,4 @@
+"""Run the scanner and the tester, as Kubernetes Jobs in a cluster or as subprocesses outside one."""
 
 from __future__ import annotations
 
@@ -5,192 +6,141 @@ import json
 import logging
 import os
 import subprocess
-import tempfile
-import uuid
+import sys
 from pathlib import Path
 
 logger = logging.getLogger("modelguard.jobs")
 
-IN_CLUSTER = os.getenv("KUBERNETES_SERVICE_HOST") is not None
+IN_CLUSTER = "KUBERNETES_SERVICE_HOST" in os.environ
 NAMESPACE = os.getenv("MODELGUARD_NAMESPACE", "modelguard")
-SCANNER_IMAGE = os.getenv("MODELGUARD_SCANNER_IMAGE", "modelguard/scanner:latest")
-TESTER_IMAGE = os.getenv("MODELGUARD_TESTER_IMAGE", "modelguard/tester:latest")
+SERVICE_ACCOUNT = os.getenv("MODELGUARD_JOBS_SERVICE_ACCOUNT", "modelguard-jobs")
+VOLUME_CLAIM = os.getenv("MODELGUARD_PVC", "modelguard-models")
 STORAGE_DIR = Path(os.getenv("MODELGUARD_STORAGE", "/data/models"))
+UID = 10001  # same user as the API, they share files
+
+MODULES = {"scan": "scanner.scan", "test": "tester.test_model"}
+IMAGES = {
+    "scan": os.getenv("MODELGUARD_SCANNER_IMAGE", "modelguard-scanner"),
+    "test": os.getenv("MODELGUARD_TESTER_IMAGE", "modelguard-tester"),
+}
+# Resources, deadlines and scheduling, passed through from the chart values.
+OPTIONS = {
+    "scan": json.loads(os.getenv("MODELGUARD_SCANNER_JOB", "{}")),
+    "test": json.loads(os.getenv("MODELGUARD_TESTER_JOB", "{}")),
+}
 
 
-def _k8s_client():
+def start(kind: str, scan_id: str, inputs: dict[str, str], *extra: str) -> None:
+    """Start a job. inputs maps a flag to a path inside the scan's input folder."""
+    name = f"{kind}-{scan_id}"
+    home = STORAGE_DIR / scan_id
+    (home / kind).mkdir(parents=True, exist_ok=True)
 
-    from kubernetes import client, config as k8s_config
+    root = Path("/work") if IN_CLUSTER else home
+    args = [arg for flag, file in inputs.items() for arg in (flag, str(root / "input" / file))]
+    args += ["--output", str(root / kind / "result.json"), *extra]
+
+    if IN_CLUSTER:
+        _batch().create_namespaced_job(NAMESPACE, _manifest(kind, name, scan_id, args))
+    else:
+        _run_local(name, [sys.executable, "-m", MODULES[kind], *args])
+    logger.info("started %s", name)
+
+
+def state(kind: str, scan_id: str) -> str:
+    """running, done or failed."""
+    if not IN_CLUSTER:
+        return "failed"  # local runs block, so if there is no result by now there won't be one
+
+    from kubernetes.client import ApiException
+
     try:
-        k8s_config.load_incluster_config()
-    except k8s_config.ConfigException:
-        k8s_config.load_kube_config()
-    return client.BatchV1Api(), client.CoreV1Api()
-
-
-def create_scanner_job(scan_id: str, model_path: str, config: dict) -> str:
-
-    if not IN_CLUSTER:
-        return _run_scanner_local(scan_id, model_path, config)
-
-    batch, _ = _k8s_client()
-    job_name = f"scan-{scan_id[:8]}"
-
-    from kubernetes import client
-    job = client.V1Job(
-        api_version="batch/v1",
-        kind="Job",
-        metadata=client.V1ObjectMeta(
-            name=job_name,
-            namespace=NAMESPACE,
-            labels={"app.kubernetes.io/name": "modelguard", "modelguard.io/scan-id": scan_id, "modelguard.io/component": "scanner"},
-        ),
-        spec=client.V1JobSpec(
-            ttl_seconds_after_finished=3600,
-            backoff_limit=1,
-            template=client.V1PodTemplateSpec(
-                metadata=client.V1ObjectMeta(labels={"modelguard.io/component": "scanner", "modelguard.io/scan-id": scan_id}),
-                spec=client.V1PodSpec(
-                    restart_policy="Never",
-                    service_account_name="modelguard-jobs",
-                    security_context=client.V1PodSecurityContext(
-                        run_as_non_root=True, run_as_user=1000, fs_group=1000,
-                        seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
-                    ),
-                    containers=[client.V1Container(
-                        name="scanner",
-                        image=SCANNER_IMAGE,
-                        image_pull_policy="IfNotPresent",
-                        args=["--model", model_path, "--output", f"/data/results/{scan_id}/scan.json",
-                              "--config", json.dumps(config)],
-                        volume_mounts=[client.V1VolumeMount(name="data", mount_path="/data")],
-                        resources=client.V1ResourceRequirements(
-                            requests={"cpu": "500m", "memory": "512Mi"},
-                            limits={"cpu": "2", "memory": "2Gi"},
-                        ),
-                        security_context=client.V1SecurityContext(
-                            allow_privilege_escalation=False,
-                            capabilities=client.V1Capabilities(drop=["ALL"]),
-                            read_only_root_filesystem=False,
-                        ),
-                    )],
-                    volumes=[client.V1Volume(
-                        name="data",
-                        persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name="modelguard-data"),
-                    )],
-                ),
-            ),
-        ),
-    )
-    batch.create_namespaced_job(namespace=NAMESPACE, body=job)
-    logger.info("Created scanner job %s for scan %s", job_name, scan_id)
-    return job_name
-
-
-def create_tester_job(scan_id: str, model_path: str, data_path: str, config: dict) -> str:
-
-    if not IN_CLUSTER:
-        return _run_tester_local(scan_id, model_path, data_path, config)
-
-    batch, _ = _k8s_client()
-    job_name = f"test-{scan_id[:8]}"
-
-    from kubernetes import client
-    job = client.V1Job(
-        api_version="batch/v1",
-        kind="Job",
-        metadata=client.V1ObjectMeta(
-            name=job_name,
-            namespace=NAMESPACE,
-            labels={"app.kubernetes.io/name": "modelguard", "modelguard.io/scan-id": scan_id, "modelguard.io/component": "tester"},
-        ),
-        spec=client.V1JobSpec(
-            ttl_seconds_after_finished=3600,
-            backoff_limit=1,
-            active_deadline_seconds=1800,
-            template=client.V1PodTemplateSpec(
-                metadata=client.V1ObjectMeta(labels={"modelguard.io/component": "tester", "modelguard.io/scan-id": scan_id}),
-                spec=client.V1PodSpec(
-                    restart_policy="Never",
-                    service_account_name="modelguard-jobs",
-                    security_context=client.V1PodSecurityContext(
-                        run_as_non_root=True, run_as_user=1000, fs_group=1000,
-                        seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
-                    ),
-                    containers=[client.V1Container(
-                        name="tester",
-                        image=TESTER_IMAGE,
-                        image_pull_policy="IfNotPresent",
-                        args=["--model", model_path, "--data", data_path,
-                              "--output", f"/data/results/{scan_id}/test.json",
-                              "--config", json.dumps(config)],
-                        volume_mounts=[client.V1VolumeMount(name="data", mount_path="/data")],
-                        resources=client.V1ResourceRequirements(
-                            requests={"cpu": "2", "memory": "2Gi"},
-                            limits={"cpu": "4", "memory": "4Gi"},
-                        ),
-                        security_context=client.V1SecurityContext(
-                            allow_privilege_escalation=False,
-                            capabilities=client.V1Capabilities(drop=["ALL"]),
-                            read_only_root_filesystem=False,
-                        ),
-                    )],
-                    volumes=[client.V1Volume(
-                        name="data",
-                        persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name="modelguard-data"),
-                    )],
-                ),
-            ),
-        ),
-    )
-    batch.create_namespaced_job(namespace=NAMESPACE, body=job)
-    logger.info("Created tester job %s for scan %s", job_name, scan_id)
-    return job_name
-
-
-def get_job_status(job_name: str) -> str:
-
-    if not IN_CLUSTER:
-        return "succeeded"  # local mode: jobs run synchronously
-
-    batch, _ = _k8s_client()
-    job = batch.read_namespaced_job(name=job_name, namespace=NAMESPACE)
-    if job.status.succeeded:
-        return "succeeded"
-    if job.status.failed:
+        job = _batch().read_namespaced_job(f"{kind}-{scan_id}", NAMESPACE)
+    except ApiException as e:
+        if e.status == 404:
+            return "failed"
+        raise
+    # status.failed counts pods, and one failed pod may still be retried. Conditions are final.
+    ended = {c.type for c in job.status.conditions or [] if c.status == "True"}
+    if "Failed" in ended:
         return "failed"
-    return "running"
+    return "done" if "Complete" in ended else "running"
 
 
-def _run_scanner_local(scan_id: str, model_path: str, config: dict) -> str:
-
-    out_dir = STORAGE_DIR / "results" / scan_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "scan.json"
-
-    cmd = ["python", "-m", "scanner.scan", "--model", model_path,
-           "--output", str(out_path), "--config", json.dumps(config)]
-    logger.info("Running scanner locally: %s", " ".join(cmd[:6]))
-    try:
-        subprocess.run(cmd, check=True, timeout=600, capture_output=True, text=True)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        logger.error("Scanner failed: %s", e)
-        out_path.write_text(json.dumps({"error": str(e), "files": {}}))
-    return f"local-scan-{scan_id[:8]}"
-
-
-def _run_tester_local(scan_id: str, model_path: str, data_path: str, config: dict) -> str:
-
-    out_dir = STORAGE_DIR / "results" / scan_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "test.json"
-
-    cmd = ["python", "-m", "tester.test_model", "--model", model_path, "--data", data_path,
-           "--output", str(out_path), "--config", json.dumps(config)]
-    logger.info("Running tester locally: %s", " ".join(cmd[:6]))
+def _run_local(name: str, cmd: list[str]) -> None:
     try:
         subprocess.run(cmd, check=True, timeout=1800, capture_output=True, text=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        logger.error("Tester failed: %s", e)
-        out_path.write_text(json.dumps({"error": str(e)}))
-    return f"local-test-{scan_id[:8]}"
+        logger.error("%s failed: %s\n%s", name, e, e.stderr)
+
+
+def _batch():
+    from kubernetes import client, config
+
+    config.load_incluster_config()
+    return client.BatchV1Api()
+
+
+def _manifest(kind: str, name: str, scan_id: str, args: list[str]) -> dict:
+    options = OPTIONS[kind]
+    labels = {
+        "app.kubernetes.io/part-of": "modelguard",
+        "app.kubernetes.io/component": "jobs",
+        "modelguard.io/scan-id": scan_id,
+    }
+    pod = {
+        "restartPolicy": "Never",
+        "serviceAccountName": SERVICE_ACCOUNT,
+        "automountServiceAccountToken": False,
+        "enableServiceLinks": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": UID,
+            "runAsGroup": UID,
+            "fsGroup": UID,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [
+            {
+                "name": kind,
+                "image": IMAGES[kind],
+                "imagePullPolicy": options.get("pullPolicy", "IfNotPresent"),
+                "args": args,
+                "resources": options.get("resources", {}),
+                "securityContext": {
+                    "allowPrivilegeEscalation": False,
+                    "readOnlyRootFilesystem": True,
+                    "capabilities": {"drop": ["ALL"]},
+                },
+                # A job sees its own upload and its own result folder, never another scan's.
+                "volumeMounts": [
+                    {
+                        "name": "data",
+                        "mountPath": "/work/input",
+                        "subPath": f"{scan_id}/input",
+                        "readOnly": True,
+                    },
+                    {"name": "data", "mountPath": f"/work/{kind}", "subPath": f"{scan_id}/{kind}"},
+                    {"name": "tmp", "mountPath": "/tmp"},
+                ],
+            }
+        ],
+        "volumes": [
+            {"name": "data", "persistentVolumeClaim": {"claimName": VOLUME_CLAIM}},
+            {"name": "tmp", "emptyDir": {}},
+        ],
+    }
+    for key in ("affinity", "nodeSelector", "tolerations", "imagePullSecrets"):
+        if options.get(key):
+            pod[key] = options[key]
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {"name": name, "labels": labels},
+        "spec": {
+            "ttlSecondsAfterFinished": options.get("ttlSecondsAfterFinished", 3600),
+            "backoffLimit": options.get("backoffLimit", 1),
+            "activeDeadlineSeconds": options.get("activeDeadlineSeconds", 1800),
+            "template": {"metadata": {"labels": labels}, "spec": pod},
+        },
+    }
