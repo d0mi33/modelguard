@@ -13,6 +13,12 @@ resource "aws_kms_alias" "eks" {
   target_key_id = aws_kms_key.eks.key_id
 }
 
+# EKS would make this one itself, and then leave it behind after a destroy.
+resource "aws_cloudwatch_log_group" "eks" {
+  name              = "/aws/eks/${var.cluster_name}/cluster"
+  retention_in_days = 30
+}
+
 resource "aws_eks_cluster" "this" {
   name     = var.cluster_name
   version  = var.cluster_version
@@ -22,7 +28,10 @@ resource "aws_eks_cluster" "this" {
     subnet_ids              = concat(aws_subnet.private[*].id, aws_subnet.public[*].id)
     endpoint_private_access = true
     endpoint_public_access  = true
+    public_access_cidrs     = var.admin_cidrs
   }
+
+  enabled_cluster_log_types = ["api", "audit", "authenticator"]
 
   encryption_config {
     provider {
@@ -33,7 +42,8 @@ resource "aws_eks_cluster" "this" {
 
   depends_on = [
     aws_iam_role_policy_attachment.eks_cluster_policy,
-    aws_iam_role_policy_attachment.eks_service_policy,
+    aws_iam_role_policy_attachment.eks_vpc_resource_controller,
+    aws_cloudwatch_log_group.eks,
   ]
 
   tags = {

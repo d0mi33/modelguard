@@ -16,6 +16,11 @@ variable "cluster_version" {
   default     = "1.36"
 }
 
+variable "admin_cidrs" {
+  description = "Networks that can reach the Kubernetes API from outside the VPC, like your own address"
+  type        = list(string)
+}
+
 variable "node_instance_type" {
   description = "EC2 instance type for the managed node group"
   type        = string
