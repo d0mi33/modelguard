@@ -43,6 +43,18 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4.0.1
+      - run: terraform fmt -check
+      - run: terraform init -backend=false -lockfile=readonly
+      - run: terraform validate
+
   # The workflow other repos call, tried on the example model.
   scan:
     uses: ./.github/workflows/scan.yaml
@@ -58,27 +70,3 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: make images
       - run: ./tests/e2e.sh
-
-  # Skipped until the repo has AWS_ROLE_ARN, AWS_REGION and ECR_REGISTRY variables.
-  push:
-    if: github.event_name == 'push' && vars.AWS_ROLE_ARN != ''
-    needs: cluster
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      REGISTRY: ${{ vars.ECR_REGISTRY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47  # v2.2.1
-      - run: make images VERSION="$GITHUB_SHA"
-      - run: |
-          for image in api scanner tester webhook; do
-            docker tag "modelguard-$image:$GITHUB_SHA" "$REGISTRY/modelguard-$image:$GITHUB_SHA"
-            docker push "$REGISTRY/modelguard-$image:$GITHUB_SHA"
-          done
