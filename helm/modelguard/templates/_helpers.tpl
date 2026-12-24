@@ -46,3 +46,34 @@ podAffinity:
           {{- include "modelguard.selectorLabels" . | nindent 10 }}
           app.kubernetes.io/component: api
 {{- end }}
+
+{{/* what both webhook registrations share, called with (dict "root" $ "path" "/mutate" "ca" $ca) */}}
+{{- define "modelguard.webhook" -}}
+admissionReviewVersions: [v1]
+clientConfig:
+  service:
+    name: {{ include "modelguard.fullname" .root }}-webhook
+    namespace: {{ .root.Release.Namespace }}
+    path: {{ .path }}
+  caBundle: {{ .ca }}
+rules:
+  - apiGroups: [""]
+    apiVersions: [v1]
+    operations: [CREATE]
+    resources: [pods]
+    scope: Namespaced
+# Only pods with one of our annotations ever reach the webhook.
+matchConditions:
+  - name: names-a-model
+    expression: >-
+      has(object.metadata.annotations) &&
+      object.metadata.annotations.exists(key, key.startsWith('modelguard.io/'))
+namespaceSelector:
+  matchExpressions:
+    - key: kubernetes.io/metadata.name
+      operator: NotIn
+      values: [kube-system, {{ .root.Release.Namespace }}]
+failurePolicy: {{ .root.Values.webhook.failurePolicy }}
+sideEffects: None
+timeoutSeconds: 10
+{{- end }}

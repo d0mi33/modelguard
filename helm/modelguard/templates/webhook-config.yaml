@@ -19,7 +19,21 @@ metadata:
 type: kubernetes.io/tls
 data:
   {{- toYaml $tls | nindent 2 }}
+{{- $webhook := dict "root" . "ca" (index $tls "ca.crt") }}
 ---
+# First call: turn bad pods away and give the others the file check.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: {{ $service }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+webhooks:
+  - name: scan.modelguard.io
+    {{- include "modelguard.webhook" (merge (dict "path" "/mutate") $webhook) | nindent 4 }}
+    reinvocationPolicy: IfNeeded
+---
+# Last call: the check still has to be there after every other webhook had its turn.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
@@ -27,29 +41,5 @@ metadata:
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
 webhooks:
-  - name: scan.modelguard.io
-    admissionReviewVersions: [v1]
-    clientConfig:
-      service:
-        name: {{ $service }}
-        namespace: {{ .Release.Namespace }}
-        path: /validate
-      caBundle: {{ index $tls "ca.crt" }}
-    rules:
-      - apiGroups: [""]
-        apiVersions: [v1]
-        operations: [CREATE]
-        resources: [pods]
-        scope: Namespaced
-    # Only pods that name a scan ever reach the webhook.
-    matchConditions:
-      - name: names-a-scan
-        expression: has(object.metadata.annotations) && 'modelguard.io/scan-id' in object.metadata.annotations
-    namespaceSelector:
-      matchExpressions:
-        - key: kubernetes.io/metadata.name
-          operator: NotIn
-          values: [kube-system, {{ .Release.Namespace }}]
-    failurePolicy: {{ .Values.webhook.failurePolicy }}
-    sideEffects: None
-    timeoutSeconds: 10
+  - name: check.modelguard.io
+    {{- include "modelguard.webhook" (merge (dict "path" "/validate") $webhook) | nindent 4 }}

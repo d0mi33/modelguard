@@ -1,0 +1,35 @@
+{{- $name := printf "%s-guard" (include "modelguard.fullname" .) }}
+# In namespaces labelled modelguard.io/guard: "true" a pod can't leave the annotation out.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: >-
+        has(object.metadata.annotations) &&
+        'modelguard.io/scan-id' in object.metadata.annotations
+      message: pods in this namespace have to name the scan of their model (modelguard.io/scan-id)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        modelguard.io/guard: "true"

@@ -56,6 +56,8 @@ spec:
           env:
             - name: MODELGUARD_API
               value: http://{{ $name }}-api.{{ .Release.Namespace }}.svc:{{ .Values.api.service.port }}
+            - name: CHECK_IMAGE  # the file check runs from this image, in the app's own pod
+              value: {{ include "modelguard.image" (dict "root" $ "component" "webhook") }}
             - name: FAIL_OPEN
               value: {{ eq .Values.webhook.failurePolicy "Ignore" | quote }}
           livenessProbe:

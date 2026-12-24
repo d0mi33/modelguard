@@ -61,7 +61,7 @@ tester:
   tolerations: []
 
 webhook:
-  image:
+  image:  # pods that name a scan pull it too, the file check runs from it
     repository: modelguard-webhook
     tag: ""
     pullPolicy: IfNotPresent
