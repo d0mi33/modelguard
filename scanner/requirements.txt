@@ -1,4 +1,5 @@
 picklescan==1.0.5
 modelscan==0.8.8
 fickling==0.1.13
-modelaudit[onnx]==0.3.2
+modelaudit[h5,onnx]==0.3.2
+numpy==2.5.5
