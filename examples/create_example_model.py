@@ -4,6 +4,7 @@ Generates:
     examples/example_model.pt   - a small PyTorch MLP trained on synthetic phishing features
     examples/example_data.npz   - train/test split with X_train, y_train, X_test, y_test
 """
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -14,6 +15,7 @@ N_FEATURES = 10
 N_TRAIN = 2000
 N_TEST = 500
 
+
 # Synthetic phishing dataset: 10 features (URL length, has_ip, num_dots, etc.)
 def make_data(n, rng):
     X = rng.randn(n, N_FEATURES).astype(np.float32)
@@ -22,6 +24,7 @@ def make_data(n, rng):
     scores = X @ weights + rng.randn(n) * 0.5
     y = (scores > 0).astype(np.int64)
     return X, y
+
 
 X_train, y_train = make_data(N_TRAIN, rng)
 X_test, y_test = make_data(N_TEST, rng)
