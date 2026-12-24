@@ -1,4 +1,4 @@
-# terraform.tfvars.example — Copy to terraform.tfvars and edit for your environment.
+# terraform.tfvars.example, copy to terraform.tfvars and edit for your environment.
 # Do NOT commit terraform.tfvars (it may contain sensitive values).
 
 region             = "us-east-1"

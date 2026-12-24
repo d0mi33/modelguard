@@ -63,7 +63,7 @@ variable "tags" {
   description = "Additional tags applied to every resource via the AWS provider default_tags"
   type        = map(string)
   default = {
-    Project     = "modelguard"
-    ManagedBy   = "terraform"
+    Project   = "modelguard"
+    ManagedBy = "terraform"
   }
 }

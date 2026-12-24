@@ -210,6 +210,9 @@ resource "aws_eks_addon" "vpc_cni" {
   addon_name                  = "vpc-cni"
   resolve_conflicts_on_update = "OVERWRITE"
 
+  # Off by default, and without it the chart's network policies do nothing.
+  configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+
   depends_on = [aws_eks_node_group.default]
 }
 
@@ -219,6 +222,19 @@ resource "aws_eks_addon" "coredns" {
   resolve_conflicts_on_update = "OVERWRITE"
 
   depends_on = [aws_eks_node_group.default]
+}
+
+# The API keeps uploads and verdicts on an EBS volume.
+resource "aws_eks_addon" "ebs_csi" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "aws-ebs-csi-driver"
+  service_account_role_arn    = aws_iam_role.irsa_ebs_csi.arn
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [
+    aws_eks_node_group.default,
+    aws_iam_role_policy_attachment.irsa_ebs_csi,
+  ]
 }
 
 resource "aws_eks_addon" "kube_proxy" {
