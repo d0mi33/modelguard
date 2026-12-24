@@ -1,138 +1,42 @@
-name: Model Scan
+name: Scan a model
 
-# Reusable workflow - call from other repos to gate model deployments.
+# Call this from another repo to check a model file before it ships. No server needed.
 #
-# Example caller:
 #   jobs:
-#     scan:
-#       uses: <org>/modelguard/.github/workflows/scan.yaml@main
+#     model:
+#       uses: d0mi33/modelguard/.github/workflows/scan.yaml@main
 #       with:
-#         model_path: s3://my-bucket/models/latest.pt
-#       secrets: inherit
+#         model: models/classifier.pt
 
 on:
   workflow_call:
     inputs:
-      model_path:
-        description: >
-          Path to the model file. Supports:
-            - S3 URI  (s3://bucket/key)
-            - Local path relative to the caller repo root
+      model:
+        description: Path to the model file in the calling repo
         required: true
         type: string
-      api_url:
-        description: ModelGuard API base URL (default uses the local compose stack)
-        required: false
-        type: string
-        default: http://localhost:8000
-      timeout_minutes:
-        description: Maximum time to wait for the scan to finish
-        required: false
-        type: number
-        default: 15
 
 permissions:
   contents: read
 
 jobs:
   scan:
-    name: ModelGuard scan
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve model file
-        id: resolve
-        run: |
-          MODEL_PATH="${{ inputs.model_path }}"
-          if [[ "$MODEL_PATH" == s3://* ]]; then
-            echo "Downloading model from S3 ..."
-            aws s3 cp "$MODEL_PATH" /tmp/model_file
-            echo "model_file=/tmp/model_file" >> "$GITHUB_OUTPUT"
-          else
-            echo "Using local path: $MODEL_PATH"
-            echo "model_file=$MODEL_PATH" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Start scan
-        id: start
-        run: |
-          RESPONSE=$(curl -sf -X POST "${{ inputs.api_url }}/scan" \
-            -F "model=@${{ steps.resolve.outputs.model_file }}")
-
-          SCAN_ID=$(echo "$RESPONSE" | jq -r '.scan_id')
-          STATUS=$(echo "$RESPONSE" | jq -r '.status')
-
-          if [ -z "$SCAN_ID" ] || [ "$SCAN_ID" = "null" ]; then
-            echo "::error::Failed to start scan"
-            echo "$RESPONSE"
-            exit 1
-          fi
-
-          echo "scan_id=$SCAN_ID" >> "$GITHUB_OUTPUT"
-          echo "Scan $SCAN_ID started with status: $STATUS"
-
-      - name: Poll for results
-        id: poll
-        run: |
-          SCAN_ID="${{ steps.start.outputs.scan_id }}"
-          API_URL="${{ inputs.api_url }}"
-          MAX_ATTEMPTS=90        # 15 min at 10s intervals
-          ATTEMPT=0
-
-          while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
-            RESULT=$(curl -sf "$API_URL/scan/$SCAN_ID")
-            STATUS=$(echo "$RESULT" | jq -r '.status')
-
-            echo "[$ATTEMPT] Status: $STATUS"
-
-            case "$STATUS" in
-              passed|failed)
-                echo "verdict=$(echo "$RESULT" | jq -r '.verdict')" >> "$GITHUB_OUTPUT"
-                echo "findings=$(echo "$RESULT" | jq -r '.findings_count')" >> "$GITHUB_OUTPUT"
-                echo "$RESULT" | jq .
-                break
-                ;;
-              error)
-                echo "::error::Scan ended in error"
-                echo "$RESULT" | jq .
-                exit 1
-                ;;
-            esac
-
-            ATTEMPT=$((ATTEMPT + 1))
-            sleep 10
-          done
-
-          if [ $ATTEMPT -ge $MAX_ATTEMPTS ]; then
-            echo "::error::Scan timed out after $MAX_ATTEMPTS attempts"
-            exit 1
-          fi
-
-      - name: Download report
-        if: always() && steps.start.outputs.scan_id
-        run: |
-          curl -sf "${{ inputs.api_url }}/scan/${{ steps.start.outputs.scan_id }}/report" \
-            > scan-report.md || echo "Report not available"
-          cat scan-report.md
-
-      - name: Upload report artifact
-        if: always() && steps.start.outputs.scan_id
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: modelguard-report-${{ steps.start.outputs.scan_id }}
-          path: scan-report.md
-
-      - name: Gate on verdict
-        run: |
-          VERDICT="${{ steps.poll.outputs.verdict }}"
-          FINDINGS="${{ steps.poll.outputs.findings }}"
-          echo "Verdict: $VERDICT ($FINDINGS findings)"
-
-          if [ "$VERDICT" = "FAIL" ]; then
-            echo "::error::Model scan FAILED with $FINDINGS finding(s). See report for details."
-            exit 1
-          fi
-
-          echo "Model scan passed."
+          repository: d0mi33/modelguard
+          path: .modelguard
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .modelguard/scanner/requirements.txt
+      - run: PYTHONPATH=.modelguard python -m scanner.scan --model "$MODEL" --output scan.json --exit-code
+        env:
+          MODEL: ${{ inputs.model }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-scan
+          path: scan.json
