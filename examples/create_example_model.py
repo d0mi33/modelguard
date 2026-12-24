@@ -1,9 +1,9 @@
-"""Create an example phishing classifier model and test data for ModelGuard demos.
+"""Train a small classifier on made up data, so there is something to try ModelGuard on.
 
-Generates:
-    examples/example_model.pt   - weights of a small MLP trained on synthetic phishing features
+Writes:
+    examples/example_model.pt   - the weights
     examples/example_model.pt2  - the same model exported with its layers, for the attacks
-    examples/example_data.npz   - train/test split with X_train, y_train, X_test, y_test
+    examples/example_data.npz   - X_train, y_train, X_test and y_test
 """
 
 import numpy as np
@@ -17,10 +17,9 @@ N_TRAIN = 2000
 N_TEST = 500
 
 
-# Synthetic phishing dataset: 10 features (URL length, has_ip, num_dots, etc.)
+# Ten random numbers per row. A weighted sum of them plus some noise decides the class.
 def make_data(n, rng):
     X = rng.randn(n, N_FEATURES).astype(np.float32)
-    # Phishing decision boundary: weighted sum with noise
     weights = np.array([0.5, 1.2, -0.3, 0.8, -0.5, 0.2, 0.9, -0.4, 0.6, -0.1])
     scores = X @ weights + rng.randn(n) * 0.5
     y = (scores > 0).astype(np.int64)
