@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -66,6 +67,28 @@ def test_one_score_per_sample_is_a_yes_or_no(tmp_path):
     assert scores.tolist() == [[0, 3]]
 
 
+@pytest.mark.parametrize("size", [1, 2])
+def test_a_fixed_batch_size_is_no_problem(tmp_path, size):
+    import torch
+
+    net = torch.nn.Linear(3, 2)
+    path = tmp_path / "fixed.pt2"
+    torch.export.save(torch.export.export(net, (torch.ones(size, 3),)), path)
+    x = torch.rand(5, 3, requires_grad=True)
+    scores = tester.load_model(path)(x)
+    assert torch.allclose(scores, net(x))
+    grads = [torch.autograd.grad(out.square().sum(), x)[0] for out in (scores, net(x))]
+    assert torch.allclose(*grads)
+
+
+def test_the_result_says_why_the_attacks_failed(tmp_path, monkeypatch):
+    output = tmp_path / "result.json"
+    args = ["--model", "examples/example_model.pt", "--data", "examples/example_data.npz", "--output", output]
+    monkeypatch.setattr(sys, "argv", ["test_model", *map(str, args)])
+    tester.main()
+    assert json.loads(output.read_text())["error"].startswith("can't load it as a torch.export model")
+
+
 @pytest.mark.parametrize("where", ["data/sample_inputs/model.pt", "data/constants/opaque_obj_0"])
 def test_a_trap_in_an_export_never_runs(tmp_path, where):
     ran = tmp_path / "ran"
@@ -77,6 +100,6 @@ def test_a_trap_in_an_export_never_runs(tmp_path, where):
     assert ran.exists(), "this trap doesn't even work on plain PyTorch"
 
     ran.unlink()
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         tester.load_model(path)
     assert not ran.exists()

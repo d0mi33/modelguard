@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 from pathlib import Path
 
 os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"  # torch.export.load turns the safe mode off
@@ -29,17 +28,33 @@ def load_model(path: Path):
     Bare weights don't say what the network looks like, so this takes what torch.export.save writes.
     """
     try:
-        model = torch.export.load(path).module()
+        program = torch.export.load(path)
     except Exception as e:
-        reason = str(e).strip().splitlines()[0][:200]
-        sys.exit(f"the attacks need a model saved with torch.export.save, and this doesn't load: {reason}")
+        raise ValueError(f"can't load it as a torch.export model, {reason(e)}") from e
+    model, size = program.module(), fixed_batch_size(program)
 
     def scores(x: torch.Tensor) -> torch.Tensor:
-        out = model(x)
+        if size:  # cut the batch up, and repeat the last row until every piece is full
+            rows = torch.arange(-(-len(x) // size) * size).clamp(max=len(x) - 1)
+            out = torch.cat([model(x[part]) for part in rows.split(size)])[: len(x)]
+        else:
+            out = model(x)
         # A lone score means yes or no. The no gets a zero, which is the same thing to a softmax.
         return torch.cat([torch.zeros_like(out), out], dim=1) if out.shape[1] == 1 else out
 
     return scores
+
+
+def fixed_batch_size(program) -> int | None:
+    """torch.export only takes batches of the size it was shown, unless it is told otherwise."""
+    name = program.graph_signature.user_inputs[0]
+    size = next(node for node in program.graph.nodes if node.name == name).meta["val"].shape[0]
+    return size if isinstance(size, int) else None
+
+
+def reason(e: Exception) -> str:
+    """The first line says it, PyTorch likes to add a stack trace."""
+    return next(iter(str(e).strip().splitlines()), type(e).__name__)[:200]
 
 
 def run(model, X: np.ndarray) -> torch.Tensor:
@@ -55,7 +70,7 @@ def pick_targets(model, X: np.ndarray, y: np.ndarray, n: int) -> tuple[np.ndarra
     """Samples the model gets right. There is nothing to break on the others."""
     right = np.where(probabilities(model, X).argmax(axis=1) == y)[0]
     if len(right) == 0:
-        sys.exit("the model gets no test sample right, so there is nothing to attack")
+        raise ValueError("the model gets no test sample right, so there is nothing to attack")
     chosen = np.random.RandomState(42).choice(right, min(n, len(right)), replace=False)
     return X[chosen], y[chosen]
 
@@ -122,24 +137,17 @@ def membership(model, members: tuple, others: tuple) -> dict:
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, type=Path)
-    parser.add_argument("--data", required=True, type=Path, help="NPZ with X_train, y_train, X_test, y_test")
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--config", default="{}", type=json.loads)
-    args = parser.parse_args()
-
-    eps = args.config.get("eps", 0.1)
-    budget = args.config.get("blackbox_budget", 50)
-    data = np.load(args.data)
+def attack(model_file: Path, data_file: Path, config: dict) -> dict:
+    eps = config.get("eps", 0.1)
+    budget = config.get("blackbox_budget", 50)
+    data = np.load(data_file)
     train, test = (
         (data[f"X_{part}"].astype(np.float32), data[f"y_{part}"].astype(np.int64))
         for part in ("train", "test")
     )
-    model = load_model(args.model)
+    model = load_model(model_file)
 
-    X, y = pick_targets(model, *test, args.config.get("n_evasion_targets", 50))
+    X, y = pick_targets(model, *test, config.get("n_evasion_targets", 50))
     low, high = bounds(X, train[0], eps)
     flipped, queries = black_box(model, X, y, low, high, budget)
     common = {"n_targets": len(X), "eps": eps}
@@ -152,8 +160,23 @@ def main():
             **common,
         },
     }
-    if args.config.get("run_membership", True):
+    if config.get("run_membership", True):
         results["membership"] = membership(model, train, test)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument("--data", required=True, type=Path, help="NPZ with X_train, y_train, X_test, y_test")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--config", default="{}", type=json.loads)
+    args = parser.parse_args()
+
+    try:
+        results = attack(args.model, args.data, args.config)
+    except Exception as e:  # models fail in many ways, and the report should say how
+        results = {"error": reason(e)}
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     partial = args.output.with_suffix(".tmp")
