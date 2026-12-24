@@ -1,7 +1,8 @@
 """Create an example phishing classifier model and test data for ModelGuard demos.
 
 Generates:
-    examples/example_model.pt   - a small PyTorch MLP trained on synthetic phishing features
+    examples/example_model.pt   - weights of a small MLP trained on synthetic phishing features
+    examples/example_model.pt2  - the same model exported with its layers, for the attacks
     examples/example_data.npz   - train/test split with X_train, y_train, X_test, y_test
 """
 
@@ -62,6 +63,10 @@ print(f"Test accuracy:  {test_acc:.3f}")
 
 # Save
 torch.save(model.state_dict(), "examples/example_model.pt")
+batch = {0: torch.export.Dim("batch")}  # any number of rows at a time
+torch.export.save(
+    torch.export.export(model, (X_t[:2],), dynamic_shapes=(batch,)), "examples/example_model.pt2"
+)
 np.savez("examples/example_data.npz", X_train=X_train, y_train=y_train, X_test=X_test, y_test=y_test)
 
-print("Saved examples/example_model.pt and examples/example_data.npz")
+print("Saved examples/example_model.pt, examples/example_model.pt2 and examples/example_data.npz")

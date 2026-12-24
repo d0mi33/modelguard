@@ -1,46 +1,63 @@
-"""Attack a small tabular classifier: can inputs be nudged past it, and does it leak its training data?"""
+"""Attack an exported PyTorch classifier: how easily is it fooled, and does it leak its training data?"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
+
+os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"  # torch.export.load turns the safe mode off
 
 import numpy as np
 import torch
-import torch.nn as nn
 from sklearn.metrics import roc_auc_score, roc_curve
+from torch.export.pt2_archive import _package
+from torch.nn.functional import cross_entropy
+
+_package.pickle = None  # it also unpickles custom objects, and that has no safe mode
+
+STEPS = 40
+BATCH = 16  # small enough for images in 2 GB
+MAX_RECORDS = 2000  # per side, plenty to tell members from the rest
 
 
-def build_model(n_features: int, n_classes: int = 2) -> nn.Sequential:
-    """The one architecture the tester knows. Change this to test your own."""
-    return nn.Sequential(
-        nn.Linear(n_features, 64),
-        nn.ReLU(),
-        nn.Linear(64, 64),
-        nn.ReLU(),
-        nn.Linear(64, n_classes),
-    )
+def load_model(path: Path):
+    """Return a function from a batch of inputs to one score per class.
+
+    Bare weights don't say what the network looks like, so this takes what torch.export.save writes.
+    """
+    try:
+        model = torch.export.load(path).module()
+    except Exception as e:
+        reason = str(e).strip().splitlines()[0][:200]
+        sys.exit(f"the attacks need a model saved with torch.export.save, and this doesn't load: {reason}")
+
+    def scores(x: torch.Tensor) -> torch.Tensor:
+        out = model(x)
+        # A lone score means yes or no. The no gets a zero, which is the same thing to a softmax.
+        return torch.cat([torch.zeros_like(out), out], dim=1) if out.shape[1] == 1 else out
+
+    return scores
 
 
-def load_model(path: Path, n_features: int) -> nn.Sequential:
-    model = build_model(n_features)
-    weights = torch.load(path, map_location="cpu", weights_only=True)
-    model.load_state_dict(weights.get("state_dict", weights))
-    return model.eval()
-
-
-def positive_score(model: nn.Module, X: np.ndarray) -> np.ndarray:
+def run(model, X: np.ndarray) -> torch.Tensor:
     with torch.no_grad():
-        return model(torch.tensor(X, dtype=torch.float32)).softmax(dim=1)[:, 1].numpy()
+        return torch.cat([model(part) for part in torch.tensor(X).split(BATCH)])
 
 
-def pick_targets(model: nn.Module, X: np.ndarray, y: np.ndarray, n: int) -> np.ndarray:
-    """Positives the model gets right. There is nothing to evade on the ones it already misses."""
-    detected = np.where((positive_score(model, X) > 0.5) & (y == 1))[0]
-    if len(detected) == 0:
-        raise SystemExit("the model detects no positive sample, nothing to attack")
-    return X[np.random.RandomState(42).choice(detected, min(n, len(detected)), replace=False)]
+def probabilities(model, X: np.ndarray) -> np.ndarray:
+    return run(model, X).softmax(dim=1).numpy()
+
+
+def pick_targets(model, X: np.ndarray, y: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Samples the model gets right. There is nothing to break on the others."""
+    right = np.where(probabilities(model, X).argmax(axis=1) == y)[0]
+    if len(right) == 0:
+        sys.exit("the model gets no test sample right, so there is nothing to attack")
+    chosen = np.random.RandomState(42).choice(right, min(n, len(right)), replace=False)
+    return X[chosen], y[chosen]
 
 
 def bounds(X: np.ndarray, X_train: np.ndarray, eps: float) -> tuple[np.ndarray, np.ndarray]:
@@ -51,49 +68,47 @@ def bounds(X: np.ndarray, X_train: np.ndarray, eps: float) -> tuple[np.ndarray, 
     return low.astype(np.float32), high.astype(np.float32)
 
 
-def white_box(model: nn.Module, X: np.ndarray, low: np.ndarray, high: np.ndarray, steps: int = 40) -> float:
-    """PGD towards the negative class. Returns the share of samples that flip."""
-    lo, hi = torch.tensor(low), torch.tensor(high)
-    x = torch.tensor(X, dtype=torch.float32)
-    target = torch.zeros(len(X), dtype=torch.long)
-    for _ in range(steps):
-        x.requires_grad_(True)
-        (grad,) = torch.autograd.grad(nn.functional.cross_entropy(model(x), target), x)
-        x = torch.clamp(x.detach() - (hi - lo) / 10 * grad.sign(), lo, hi)
-    return float((positive_score(model, x.numpy()) <= 0.5).mean())
+def white_box(model, X: np.ndarray, y: np.ndarray, low: np.ndarray, high: np.ndarray) -> float:
+    """PGD away from the right answer. Returns the share of samples that end up wrong."""
+    wrong = 0
+    for i in range(0, len(X), BATCH):
+        x, label, lo, hi = (torch.tensor(a[i : i + BATCH]) for a in (X, y, low, high))
+        for _ in range(STEPS):
+            x.requires_grad_(True)
+            (grad,) = torch.autograd.grad(cross_entropy(model(x), label), x)
+            x = torch.clamp(x.detach() + (hi - lo) / 10 * grad.sign(), lo, hi)
+        wrong += int((run(model, x.numpy()).argmax(dim=1) != label).sum())
+    return wrong / len(X)
 
 
 def black_box(
-    model: nn.Module, X: np.ndarray, low: np.ndarray, high: np.ndarray, budget: int
+    model, X: np.ndarray, y: np.ndarray, low: np.ndarray, high: np.ndarray, budget: int
 ) -> tuple[float, float]:
-    """Random search that only sees the score. Returns the share that flip and the mean queries used."""
+    """Random search that only sees the scores. Returns the share that flips and the mean queries used."""
     rng = np.random.RandomState(42)
     flipped, queries = 0, 0
-    for x, lo, hi in zip(X, low, high, strict=True):
-        best = positive_score(model, x[None])[0]
+    for x, label, lo, hi in zip(X, y, low, high, strict=True):
+        best = probabilities(model, x[None])[0, label]
         for _ in range(budget):
-            i = rng.randint(len(x))
-            trial = x.copy()
-            trial[i] = lo[i] if rng.rand() < 0.5 else hi[i]
-            score = positive_score(model, trial[None])[0]
+            # push one feature in ten to its limit, up or down
+            move = rng.permutation(x.size).reshape(x.shape) < max(1, x.size // 10)
+            trial = np.where(move, np.where(rng.rand(*x.shape) < 0.5, lo, hi), x)
+            answer = probabilities(model, trial[None])[0]
             queries += 1
-            if score < best:
-                x, best = trial, score
-            if best <= 0.5:
+            if answer.argmax() != label:
                 flipped += 1
                 break
+            if answer[label] < best:
+                x, best = trial, answer[label]
     return flipped / len(X), queries / len(X)
 
 
-def membership(model: nn.Module, members: tuple, others: tuple) -> dict:
+def membership(model, members: tuple, others: tuple) -> dict:
     """Loss based membership inference: models tend to be surer about records they were trained on."""
 
     def loss(X, y):
-        with torch.no_grad():
-            logits = model(torch.tensor(X, dtype=torch.float32))
-            return nn.functional.cross_entropy(
-                logits, torch.tensor(y, dtype=torch.long), reduction="none"
-            ).numpy()
+        some = np.random.RandomState(42).permutation(len(X))[:MAX_RECORDS]
+        return cross_entropy(run(model, X[some]), torch.tensor(y[some]), reduction="none").numpy()
 
     seen, unseen = loss(*members), loss(*others)
     truth = np.r_[np.ones(len(seen)), np.zeros(len(unseen))]
@@ -118,28 +133,27 @@ def main():
     eps = args.config.get("eps", 0.1)
     budget = args.config.get("blackbox_budget", 50)
     data = np.load(args.data)
-    model = load_model(args.model, data["X_train"].shape[1])
+    train, test = (
+        (data[f"X_{part}"].astype(np.float32), data[f"y_{part}"].astype(np.int64))
+        for part in ("train", "test")
+    )
+    model = load_model(args.model)
 
-    X = pick_targets(model, data["X_test"], data["y_test"], args.config.get("n_evasion_targets", 50))
-    low, high = bounds(X, data["X_train"], eps)
-    white = white_box(model, X, low, high)
-    black, queries = black_box(model, X, low, high, budget)
+    X, y = pick_targets(model, *test, args.config.get("n_evasion_targets", 50))
+    low, high = bounds(X, train[0], eps)
+    flipped, queries = black_box(model, X, y, low, high, budget)
     common = {"n_targets": len(X), "eps": eps}
     results = {
-        "adversarial": {
-            "evasion": {"success_rate": round(white, 4), **common},
-            "blackbox": {
-                "success_rate": round(black, 4),
-                "budget": budget,
-                "mean_queries": round(queries, 1),
-                **common,
-            },
-        }
+        "evasion": {"success_rate": round(white_box(model, X, y, low, high), 4), **common},
+        "blackbox": {
+            "success_rate": round(flipped, 4),
+            "budget": budget,
+            "mean_queries": round(queries, 1),
+            **common,
+        },
     }
     if args.config.get("run_membership", True):
-        results["membership"] = membership(
-            model, (data["X_train"], data["y_train"]), (data["X_test"], data["y_test"])
-        )
+        results["membership"] = membership(model, train, test)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     partial = args.output.with_suffix(".tmp")
