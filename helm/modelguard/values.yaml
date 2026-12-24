@@ -1,19 +1,14 @@
-# -- Global settings
 global:
-  # -- Namespace for all ModelGuard resources
-  namespace: modelguard
-  # -- Container image registry prefix (e.g. "ghcr.io/d0mi33")
-  imageRegistry: ""
-  # -- Image pull secrets
+  imageRegistry: ""  # e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com
+  imageTag: ""  # defaults to the chart's appVersion
   imagePullSecrets: []
 
-# -- API server (FastAPI)
 api:
   image:
     repository: modelguard-api
-    tag: ""  # defaults to appVersion
+    tag: ""
     pullPolicy: IfNotPresent
-  replicas: 2
+  replicas: 1  # more than one needs ReadWriteMany storage
   resources:
     requests:
       cpu: 250m
@@ -24,16 +19,11 @@ api:
   service:
     type: ClusterIP
     port: 8000
-  # -- Additional environment variables
-  extraEnv: []
-  # -- Node selector
   nodeSelector: {}
-  # -- Tolerations
   tolerations: []
-  # -- Affinity rules
   affinity: {}
 
-# -- Scanner (runs as K8s Jobs)
+# The scanner and the tester run as Jobs, started by the API for each upload.
 scanner:
   image:
     repository: modelguard-scanner
@@ -45,17 +35,13 @@ scanner:
       memory: 512Mi
     limits:
       cpu: "2"
-      memory: 1Gi
-  # -- Job active deadline (seconds)
-  activeDeadlineSeconds: 600
-  # -- Job backoff limit
-  backoffLimit: 2
-  # -- Job TTL after finished (seconds)
+      memory: 2Gi
+  activeDeadlineSeconds: 1500
+  backoffLimit: 1
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
 
-# -- Tester (runs as K8s Jobs)
 tester:
   image:
     repository: modelguard-tester
@@ -63,24 +49,26 @@ tester:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: "1"
+      cpu: 500m
       memory: 1Gi
     limits:
       cpu: "4"
       memory: 2Gi
-  activeDeadlineSeconds: 1200
+  activeDeadlineSeconds: 1800
   backoffLimit: 1
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
 
-# -- Webhook (admission controller, Go binary with TLS)
 webhook:
   image:
     repository: modelguard-webhook
     tag: ""
     pullPolicy: IfNotPresent
   replicas: 2
+  # What happens to pods that name a scan while the webhook or the API is down.
+  # Fail refuses them, Ignore lets them in. Other pods are never affected.
+  failurePolicy: Fail
   resources:
     requests:
       cpu: 100m
@@ -88,42 +76,19 @@ webhook:
     limits:
       cpu: 500m
       memory: 128Mi
-  service:
-    type: ClusterIP
-    port: 443
-    targetPort: 8443
-  # -- Name of the TLS secret for the webhook server
-  tlsSecretName: modelguard-webhook-tls
-  # -- Failure policy: Ignore (fail-open) or Fail (fail-closed)
-  failurePolicy: Ignore
-  # -- Namespaces to exclude from webhook enforcement
-  namespaceSelector:
-    matchExpressions:
-      - key: modelguard.io/skip
-        operator: DoesNotExist
   nodeSelector: {}
   tolerations: []
   affinity: {}
 
-# -- Persistent storage shared by API, scanner, and tester
 storage:
-  pvc:
-    # -- Size of the shared PVC
-    size: 10Gi
-    # -- Storage class (empty string uses the default)
-    storageClass: ""
-    # -- Access modes
-    accessModes:
-      - ReadWriteMany
+  size: 10Gi
+  storageClass: ""  # empty uses the cluster default
+  # ReadWriteOnce works everywhere and keeps the jobs on the API's node.
+  # Switch to ReadWriteMany (EFS, NFS) to spread them out.
+  accessMode: ReadWriteOnce
 
-# -- Network policies
 networkPolicy:
-  # -- Enable network policies
   enabled: true
 
-# -- Pod security standard: restricted, baseline, or privileged
-podSecurityStandard: restricted
-
-# -- Service account annotations (e.g. for IAM roles)
 serviceAccount:
-  annotations: {}
+  annotations: {}  # e.g. an IAM role for the API

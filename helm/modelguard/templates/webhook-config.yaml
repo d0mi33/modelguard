@@ -1,45 +1,55 @@
-{{- $tlsSecret := lookup "v1" "Secret" (include "modelguard.namespace" .) .Values.webhook.tlsSecretName -}}
+{{- $service := printf "%s-webhook" (include "modelguard.fullname" .) }}
+{{- $secret := printf "%s-tls" $service }}
+{{- $tls := dict }}
+{{- with lookup "v1" "Secret" .Release.Namespace $secret }}
+{{- $tls = .data }}
+{{- else }}
+{{- $ca := genCA $service 3650 }}
+{{- $cert := genSignedCert $service nil (list (printf "%s.%s.svc" $service .Release.Namespace)) 3650 $ca }}
+{{- $tls = dict "ca.crt" (b64enc $ca.Cert) "tls.crt" (b64enc $cert.Cert) "tls.key" (b64enc $cert.Key) }}
+{{- end }}
+# Made on first install and kept on upgrades.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "modelguard.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  {{- toYaml $tls | nindent 2 }}
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
-  name: modelguard.modelguard.io
+  name: {{ $service }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: webhook
-  annotations:
-    # When using cert-manager, it populates caBundle via this annotation:
-    # cert-manager.io/inject-ca-from: {{ include "modelguard.namespace" . }}/{{ .Values.webhook.tlsSecretName }}
-    modelguard.io/managed-by: helm
 webhooks:
-  - name: modelguard.modelguard.io
-    admissionReviewVersions:
-      - v1
-      - v1beta1
+  - name: scan.modelguard.io
+    admissionReviewVersions: [v1]
     clientConfig:
       service:
-        name: {{ include "modelguard.fullname" . }}-webhook
-        namespace: {{ include "modelguard.namespace" . }}
+        name: {{ $service }}
+        namespace: {{ .Release.Namespace }}
         path: /validate
-        port: {{ .Values.webhook.service.port }}
-      {{- if $tlsSecret }}
-      caBundle: {{ index $tlsSecret.data "ca.crt" }}
-      {{- else }}
-      caBundle: ""  # Populate via cert-manager injection or manual patching
-      {{- end }}
+      caBundle: {{ index $tls "ca.crt" }}
     rules:
-      - apiGroups:
-          - ""
-        apiVersions:
-          - v1
-        operations:
-          - CREATE
-        resources:
-          - pods
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
         scope: Namespaced
+    # Only pods that name a scan ever reach the webhook.
+    matchConditions:
+      - name: names-a-scan
+        expression: has(object.metadata.annotations) && 'modelguard.io/scan-id' in object.metadata.annotations
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, {{ .Release.Namespace }}]
     failurePolicy: {{ .Values.webhook.failurePolicy }}
     sideEffects: None
     timeoutSeconds: 10
-    {{- with .Values.webhook.namespaceSelector }}
-    namespaceSelector:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}

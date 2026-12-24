@@ -1,77 +1,48 @@
-{{/*
-Expand the name of the chart.
-*/}}
-{{- define "modelguard.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
-{{/*
-Create a default fully qualified app name.
-Truncated at 63 chars because some K8s name fields are limited.
-*/}}
 {{- define "modelguard.fullname" -}}
-{{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
-{{- else }}
-{{- $name := default .Chart.Name .Values.nameOverride }}
-{{- if contains $name .Release.Name }}
-{{- .Release.Name | trunc 63 | trimSuffix "-" }}
-{{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
-{{- end }}
-{{- end }}
-{{- end }}
-
-{{/*
-Create chart name and version as used by the chart label.
-*/}}
-{{- define "modelguard.chart" -}}
-{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
-{{/*
-Common labels applied to every resource.
-*/}}
-{{- define "modelguard.labels" -}}
-helm.sh/chart: {{ include "modelguard.chart" . }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/part-of: modelguard
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
-{{ include "modelguard.selectorLabels" . }}
-{{- end }}
-
-{{/*
-Selector labels (used in both metadata.labels and spec.selector.matchLabels).
-*/}}
-{{- define "modelguard.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "modelguard.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-{{- end }}
-
-{{/*
-Namespace helper: use global.namespace if set, else Release.Namespace.
-*/}}
-{{- define "modelguard.namespace" -}}
-{{- default .Release.Namespace .Values.global.namespace }}
-{{- end }}
-
-{{/*
-Image helper: prefix with global.imageRegistry when set.
-*/}}
-{{- define "modelguard.image" -}}
-{{- $registry := .global.imageRegistry -}}
-{{- $repo := .image.repository -}}
-{{- $tag := default $.appVersion .image.tag -}}
-{{- if $registry -}}
-{{- printf "%s/%s:%s" $registry $repo $tag -}}
+{{- if contains .Chart.Name .Release.Name -}}
+{{ .Release.Name | trunc 50 | trimSuffix "-" }}
 {{- else -}}
-{{- printf "%s:%s" $repo $tag -}}
+{{ printf "%s-%s" .Release.Name .Chart.Name | trunc 50 | trimSuffix "-" }}
 {{- end -}}
 {{- end }}
 
-{{/*
-PVC name.
-*/}}
-{{- define "modelguard.pvcName" -}}
-{{- printf "%s-models" (include "modelguard.fullname" .) }}
+{{- define "modelguard.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "modelguard.labels" -}}
+{{ include "modelguard.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+{{- end }}
+
+{{/* image reference, called with (dict "root" $ "component" "api") */}}
+{{- define "modelguard.image" -}}
+{{- $image := (index .root.Values .component).image -}}
+{{- $tag := coalesce $image.tag .root.Values.global.imageTag .root.Chart.AppVersion -}}
+{{- with .root.Values.global.imageRegistry }}{{ . }}/{{ end }}{{ $image.repository }}:{{ $tag }}
+{{- end }}
+
+{{/* scanner and tester settings as JSON, the API copies them into the Jobs it creates */}}
+{{- define "modelguard.jobOptions" -}}
+{{- $values := index .root.Values .component -}}
+{{- $options := omit $values "image" -}}
+{{- $_ := set $options "pullPolicy" $values.image.pullPolicy -}}
+{{- $_ := set $options "imagePullSecrets" .root.Values.global.imagePullSecrets -}}
+{{- if ne .root.Values.storage.accessMode "ReadWriteMany" -}}
+{{- $_ := set $options "affinity" (include "modelguard.nextToApi" .root | fromYaml) -}}
+{{- end -}}
+{{ toJson $options }}
+{{- end }}
+
+{{- define "modelguard.nextToApi" -}}
+podAffinity:
+  requiredDuringSchedulingIgnoredDuringExecution:
+    - topologyKey: kubernetes.io/hostname
+      labelSelector:
+        matchLabels:
+          {{- include "modelguard.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: api
 {{- end }}

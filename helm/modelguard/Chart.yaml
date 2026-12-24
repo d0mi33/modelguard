@@ -1,14 +1,8 @@
 apiVersion: v2
 name: modelguard
-description: ML model security pipeline for Kubernetes
+description: Scans ML model files and keeps bad ones out of the cluster
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
-keywords:
-  - ml
-  - security
-  - model-scanning
-  - kubernetes
-maintainers:
-  - name: modelguard
+version: 0.2.0
+appVersion: "0.2.0"
+kubeVersion: ">=1.28.0-0"  # the webhook uses matchConditions
 home: https://github.com/d0mi33/modelguard

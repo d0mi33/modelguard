@@ -2,17 +2,15 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "modelguard.fullname" . }}-webhook
-  namespace: {{ include "modelguard.namespace" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
     app.kubernetes.io/component: webhook
 spec:
-  type: {{ .Values.webhook.service.type }}
   ports:
-    - port: {{ .Values.webhook.service.port }}
+    - name: https
+      port: 443
       targetPort: https
-      protocol: TCP
-      name: https
   selector:
     {{- include "modelguard.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: webhook

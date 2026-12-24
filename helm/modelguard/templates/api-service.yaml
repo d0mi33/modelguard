@@ -2,17 +2,16 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "modelguard.fullname" . }}-api
-  namespace: {{ include "modelguard.namespace" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
   type: {{ .Values.api.service.type }}
   ports:
-    - port: {{ .Values.api.service.port }}
+    - name: http
+      port: {{ .Values.api.service.port }}
       targetPort: http
-      protocol: TCP
-      name: http
   selector:
     {{- include "modelguard.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: api

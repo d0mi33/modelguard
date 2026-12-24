@@ -1,16 +1,16 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "modelguard.pvcName" . }}
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ include "modelguard.fullname" . }}-models
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
 spec:
   accessModes:
-    {{- toYaml .Values.storage.pvc.accessModes | nindent 4 }}
-  {{- if .Values.storage.pvc.storageClass }}
-  storageClassName: {{ .Values.storage.pvc.storageClass | quote }}
+    - {{ .Values.storage.accessMode }}
+  {{- with .Values.storage.storageClass }}
+  storageClassName: {{ . }}
   {{- end }}
   resources:
     requests:
-      storage: {{ .Values.storage.pvc.size }}
+      storage: {{ .Values.storage.size }}

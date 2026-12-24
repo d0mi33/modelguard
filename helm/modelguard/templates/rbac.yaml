@@ -1,167 +1,47 @@
-# --- API ServiceAccount ---
+{{- $name := include "modelguard.fullname" . }}
+# Only the API talks to Kubernetes, and only to start and read its own Jobs.
+{{- range $component := list "api" "jobs" "webhook" }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "modelguard.fullname" . }}-api
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ $name }}-{{ $component }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
-  {{- with .Values.serviceAccount.annotations }}
+    {{- include "modelguard.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+  {{- if eq $component "api" }}
+  {{- with $.Values.serviceAccount.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- end }}
+automountServiceAccountToken: {{ eq $component "api" }}
 ---
-# API Role: create, get, list, delete Jobs in the namespace
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "modelguard.fullname" . }}-api
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ $name }}-api
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
 rules:
-  - apiGroups:
-      - batch
-    resources:
-      - jobs
-    verbs:
-      - create
-      - get
-      - list
-      - watch
-      - delete
-  - apiGroups:
-      - ""
-    resources:
-      - pods
-      - pods/log
-    verbs:
-      - get
-      - list
-      - watch
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "modelguard.fullname" . }}-api
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ $name }}-api
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "modelguard.fullname" . }}-api
+  name: {{ $name }}-api
 subjects:
   - kind: ServiceAccount
-    name: {{ include "modelguard.fullname" . }}-api
-    namespace: {{ include "modelguard.namespace" . }}
----
-# --- Jobs ServiceAccount (scanner + tester) ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ include "modelguard.fullname" . }}-jobs
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: jobs
-  {{- with .Values.serviceAccount.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
----
-# Jobs Role: minimal permissions (read own pod status only)
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ include "modelguard.fullname" . }}-jobs
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: jobs
-rules:
-  - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - get
-    resourceNames:
-      - {{ include "modelguard.fullname" . }}-config
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ include "modelguard.fullname" . }}-jobs
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: jobs
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ include "modelguard.fullname" . }}-jobs
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "modelguard.fullname" . }}-jobs
-    namespace: {{ include "modelguard.namespace" . }}
----
-# --- Webhook ServiceAccount ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ include "modelguard.fullname" . }}-webhook
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: webhook
-  {{- with .Values.serviceAccount.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
----
-# Webhook Role: read-only access to scan results
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ include "modelguard.fullname" . }}-webhook
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: webhook
-rules:
-  - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - get
-      - list
-      - watch
-  - apiGroups:
-      - ""
-    resources:
-      - pods
-    verbs:
-      - get
-      - list
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ include "modelguard.fullname" . }}-webhook
-  namespace: {{ include "modelguard.namespace" . }}
-  labels:
-    {{- include "modelguard.labels" . | nindent 4 }}
-    app.kubernetes.io/component: webhook
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ include "modelguard.fullname" . }}-webhook
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "modelguard.fullname" . }}-webhook
-    namespace: {{ include "modelguard.namespace" . }}
+    name: {{ $name }}-api
+    namespace: {{ .Release.Namespace }}

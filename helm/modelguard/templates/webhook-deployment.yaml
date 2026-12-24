@@ -1,8 +1,9 @@
+{{- $name := include "modelguard.fullname" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "modelguard.fullname" . }}-webhook
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ $name }}-webhook
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
     app.kubernetes.io/component: webhook
@@ -18,8 +19,8 @@ spec:
         {{- include "modelguard.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: webhook
     spec:
-      serviceAccountName: {{ include "modelguard.fullname" . }}-webhook
-      automountServiceAccountToken: true
+      serviceAccountName: {{ $name }}-webhook
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -42,51 +43,40 @@ spec:
       {{- end }}
       containers:
         - name: webhook
-          image: {{ include "modelguard.image" (dict "global" .Values.global "image" .Values.webhook.image "appVersion" .Chart.AppVersion) }}
+          image: {{ include "modelguard.image" (dict "root" $ "component" "webhook") }}
           imagePullPolicy: {{ .Values.webhook.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
             readOnlyRootFilesystem: true
-            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
           ports:
             - name: https
               containerPort: 8443
-              protocol: TCP
           env:
-            - name: TLS_CERT_FILE
-              value: /tls/tls.crt
-            - name: TLS_KEY_FILE
-              value: /tls/tls.key
-            - name: MODELGUARD_API_URL
-              value: http://{{ include "modelguard.fullname" . }}-api:{{ .Values.api.service.port }}
+            - name: MODELGUARD_API
+              value: http://{{ $name }}-api.{{ .Release.Namespace }}.svc:{{ .Values.api.service.port }}
+            - name: FAIL_OPEN
+              value: {{ eq .Values.webhook.failurePolicy "Ignore" | quote }}
           livenessProbe:
             httpGet:
               path: /healthz
               port: https
               scheme: HTTPS
-            initialDelaySeconds: 5
             periodSeconds: 15
-            timeoutSeconds: 5
-            failureThreshold: 3
           readinessProbe:
             httpGet:
               path: /healthz
               port: https
               scheme: HTTPS
-            initialDelaySeconds: 3
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 3
+            periodSeconds: 5
           resources:
             {{- toYaml .Values.webhook.resources | nindent 12 }}
           volumeMounts:
-            - name: tls-certs
+            - name: tls
               mountPath: /tls
               readOnly: true
       volumes:
-        - name: tls-certs
+        - name: tls
           secret:
-            secretName: {{ .Values.webhook.tlsSecretName }}
+            secretName: {{ $name }}-webhook-tls

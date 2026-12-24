@@ -1,13 +1,18 @@
+{{- $name := include "modelguard.fullname" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "modelguard.fullname" . }}-api
-  namespace: {{ include "modelguard.namespace" . }}
+  name: {{ $name }}-api
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "modelguard.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- if ne .Values.storage.accessMode "ReadWriteMany" }}
+  strategy:
+    type: Recreate  # two pods can't hold the volume at once
+  {{- end }}
   selector:
     matchLabels:
       {{- include "modelguard.selectorLabels" . | nindent 6 }}
@@ -18,13 +23,15 @@ spec:
         {{- include "modelguard.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: api
     spec:
-      serviceAccountName: {{ include "modelguard.fullname" . }}-api
-      automountServiceAccountToken: true
+      serviceAccountName: {{ $name }}-api
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-        fsGroup: 1000
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -43,50 +50,55 @@ spec:
       {{- end }}
       containers:
         - name: api
-          image: {{ include "modelguard.image" (dict "global" .Values.global "image" .Values.api.image "appVersion" .Chart.AppVersion) }}
+          image: {{ include "modelguard.image" (dict "root" $ "component" "api") }}
           imagePullPolicy: {{ .Values.api.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
-              drop:
-                - ALL
-            readOnlyRootFilesystem: false
-            runAsNonRoot: true
+              drop: [ALL]
           ports:
             - name: http
               containerPort: 8000
-              protocol: TCP
           env:
             - name: MODELGUARD_STORAGE
               value: /data/models
             - name: MODELGUARD_NAMESPACE
-              value: {{ include "modelguard.namespace" . }}
-            {{- range .Values.api.extraEnv }}
-            - name: {{ .name }}
-              value: {{ .value | quote }}
-            {{- end }}
+              value: {{ .Release.Namespace }}
+            - name: MODELGUARD_PVC
+              value: {{ $name }}-models
+            - name: MODELGUARD_JOBS_SERVICE_ACCOUNT
+              value: {{ $name }}-jobs
+            - name: MODELGUARD_SCANNER_IMAGE
+              value: {{ include "modelguard.image" (dict "root" $ "component" "scanner") }}
+            - name: MODELGUARD_TESTER_IMAGE
+              value: {{ include "modelguard.image" (dict "root" $ "component" "tester") }}
+            - name: MODELGUARD_SCANNER_JOB
+              value: {{ include "modelguard.jobOptions" (dict "root" $ "component" "scanner") | quote }}
+            - name: MODELGUARD_TESTER_JOB
+              value: {{ include "modelguard.jobOptions" (dict "root" $ "component" "tester") | quote }}
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 5
-            failureThreshold: 3
           readinessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            periodSeconds: 5
             timeoutSeconds: 3
-            failureThreshold: 3
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
           volumeMounts:
-            - name: model-storage
+            - name: models
               mountPath: /data/models
+            - name: tmp
+              mountPath: /tmp
       volumes:
-        - name: model-storage
+        - name: models
           persistentVolumeClaim:
-            claimName: {{ include "modelguard.pvcName" . }}
+            claimName: {{ $name }}-models
+        - name: tmp
+          emptyDir: {}
