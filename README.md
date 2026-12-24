@@ -8,7 +8,9 @@ Scans ML model files and keeps the bad ones out of a Kubernetes cluster.
 
 A pickle file is a small program. Open one with `pickle.load`, `joblib.load` or `torch.load(..., weights_only=False)` and whatever is inside runs with your permissions. PyTorch made the safe mode the default in 2.6, which helps until someone turns it off to get an old checkpoint to load.
 
-There are good open source scanners for this. The step I was missing comes after the scan: something that stops the pod when the answer is no. ModelGuard runs four of them on every upload, and a small admission webhook refuses pods that point at a model that didn't pass.
+There are good open source scanners for this, but no single one is enough. A [paper from November 2026](https://arxiv.org/abs/2611.08745) tried four of them on 41 malicious models from Hugging Face, and they caught 29%, 56%, 80% and 93%.
+
+The step I was missing comes after the scan: something that stops the pod when the answer is no. ModelGuard runs the same four on every upload, and a small admission webhook refuses pods that point at a model that didn't pass.
 
 ## How it works
 
